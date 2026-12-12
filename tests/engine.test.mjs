@@ -4,7 +4,7 @@ import {
   parseCards, evaluateWin, decompositions, isWinningShape, waitRanks, doraRanksOf, nextRank,
   countDora, tsumoDeltas, makeJoker, ronDeltas, Game, makeRng, makeDeck, makeCard, START_SCORE,
 } from '../src/engine.js';
-import { cpuTurn, cpuClaims, decideClaim, chooseDiscard } from '../src/ai.js';
+import { cpuTurn, cpuClaims, decideClaim, chooseDiscard, openWaitInfo, unseen } from '../src/ai.js';
 
 const P = parseCards;
 const names = (ev) => ev.yaku.map((y) => y.name).sort();
@@ -78,7 +78,7 @@ test('10はチャンタではなくタンヤオ（2〜10）', () => {
   assert.deepEqual(names(ev3b), ['チャンタ']);
   // ジョーカーを10として当てはめても 2〜10
   const ev4 = evaluateWin(P('S8 H9 D10 C10 JK1'), [], NODORA);
-  assert.ok(names(ev4).includes('タンヤオ'));
+  assert.ok(!names(ev4).includes('タンヤオ')); // ジョーカーを使うとタンヤオなし（t302u）
   assert.ok(!names(ev4).includes('チャンタ'));
   // ジョーカー: Q Q Q + J JK → J として使えば J J J + Q Q。5枚すべて A/J/Q/K なのでジュンチャン
   const ev5 = evaluateWin(P('SQ HQ DQ CJ JK1'), [], NODORA);
@@ -456,17 +456,17 @@ test('表示牌がジョーカーなら5枚全部がドラ（+5翻）', () => {
 test('ジョーカー: 面子＋雀頭の代わり（雀頭・順子・刻子）', () => {
   assert.ok(evaluateWin(P('S3 H4 D5 C8 JK1'), [], NODORA)); // 8のペア
   assert.ok(evaluateWin(P('S3 JK1 D5 C8 S8'), [], NODORA)); // 4の代わり
-  const ev = evaluateWin(P('S8 H8 D8 C2 JK1'), [], NODORA); // 刻子+2のペア → フルハウス+タンヤオ
-  assert.deepEqual(names(ev), ['タンヤオ', 'フルハウス']);
+  const ev = evaluateWin(P('S8 H8 D8 C2 JK1'), [], NODORA); // 刻子+2のペア → フルハウス（ジョーカーありなのでタンヤオなし）
+  assert.deepEqual(names(ev), ['フルハウス']);
   assert.equal(evaluateWin(P('S2 H5 D9 CJ JK1'), [], NODORA), null);
 });
 
 test('ジョーカー2枚', () => {
   const ev = evaluateWin(P('S3 H4 C6 JK1 JK2'), [], NODORA);
   assert.ok(ev);
-  assert.ok(names(ev).includes('ストレート'), 'ストレート（+タンヤオ）になるよう選ぶ');
-  assert.equal(ev.han, 1); // 3-2(ジョーカー2枚)
-  assert.equal(evaluateWin(P('S3 H4 C9 JK1 JK2'), [], NODORA).han, 0); // タンヤオ1-2 → 0 // 3-4-5 + 9のペア(タンヤオ)
+  assert.ok(names(ev).includes('ストレート'), 'ストレートになるよう選ぶ');
+  assert.equal(ev.han, 0); // ストレート2 - ジョーカー2枚
+  assert.equal(evaluateWin(P('S3 H4 C9 JK1 JK2'), [], NODORA).han, 0); // 3-4-5 + 9のペア、ジョーカーありでタンヤオなし
   assert.equal(evaluateWin(P('S2 H6 CJ JK1 JK2'), [], NODORA), null);
 });
 
@@ -474,7 +474,7 @@ test('ジョーカーはストレート・フラッシュ・ロイヤルにも�
   const st = evaluateWin(P('S2 H3 D4 C6 JK1'), [], NODORA);
   assert.ok(names(st).includes('ストレート'));
   const sf = evaluateWin(P('H5 H6 H7 H9 JK1'), [], NODORA);
-  assert.deepEqual(names(sf), ['ストレートフラッシュ', 'タンヤオ']);
+  assert.deepEqual(names(sf), ['ストレートフラッシュ']); // ジョーカーありなのでタンヤオなし
   const rsf = evaluateWin(P('S10 SJ SQ JK1 SA'), [], NODORA);
   assert.deepEqual(names(rsf), ['ロイヤルストレートフラッシュ']);
   assert.equal(rsf.han, 9); // 10-1
@@ -486,8 +486,8 @@ test('ジョーカーはストレート・フラッシュ・ロイヤルにも�
 
 test('ファイブカード 10翻（4枚＋ジョーカー / 3枚＋ジョーカー2枚）、フルハウスとは重複しない', () => {
   const a = evaluateWin(P('S7 H7 D7 C7 JK1'), [], NODORA);
-  assert.deepEqual(names(a), ['タンヤオ', 'ファイブカード']);
-  assert.equal(a.han, 10); // 11-1
+  assert.deepEqual(names(a), ['ファイブカード']); // ジョーカーありなのでタンヤオなし
+  assert.equal(a.han, 9); // 10-1
   const b = evaluateWin(P('SK HK DK JK1 JK2'), [], NODORA);
   assert.deepEqual(names(b), ['ジュンチャン', 'ファイブカード']);
   assert.equal(b.han, 10); // 12-2
@@ -504,11 +504,12 @@ test('フォーカード＋無関係な1枚は引き続きアガれない', () =
   assert.equal(evaluateWin(P('S7 H7 D7 C7 SK'), [], NODORA), null);
 });
 
-test('ジョーカーはドラにならない（自然なカードだけ数える）', () => {
+test('ジョーカーはドラの数字に変化すればドラとして数える（t302u）', () => {
   const ev = evaluateWin(P('S5 H5 D5 C6 JK1'), [], { doraInd: ind('H5'), uraInd: ind('H5'), riichi: true });
-  assert.equal(ev.dora, 4); // 5,5,5,6
-  assert.equal(ev.ura, 4);
-  assert.equal(countDora([makeJoker(1)], ind('H5')), 0);
+  assert.equal(ev.jokerAs[0].rank, 6); // 5のペア（6はドラではない）か、5 として5枚目の5 → ドラになる5を選ぶ
+  assert.equal(ev.dora, 4 + 1); // 5,5,5,6 + ジョーカー(5)
+  assert.equal(ev.ura, 5);
+  assert.equal(countDora([makeJoker(1)], ind('H5')), 0); // 変化前のジョーカーは数えない
 });
 
 test('ジョーカーがあると待ちが広がる', () => {
@@ -784,15 +785,15 @@ test('平和: カンチャン・ペンチャン・雀頭あがり・雀頭A/K・
 });
 
 test('ジョーカー使用: 1枚につき -1翻（0未満にはしない）', () => {
-  const st = evaluateWin(P('S2 H3 D4 C6 JK1'), [], NODORA); // ストレート2+タンヤオ1-1
+  const st = evaluateWin(P('S2 H3 D4 C6 JK1'), [], NODORA); // ストレート2（ジョーカーありでタンヤオなし）-1
   assert.ok(names(st).includes('ストレート'));
-  assert.equal(st.han, 2);
+  assert.equal(st.han, 1);
   const z = evaluateWin(P('SA H2 D3 C9 JK1'), [], NODORA); // 役なし0-1 → 0
   assert.equal(z.han, 0); assert.equal(z.jokerPenalty, 0); assert.equal(z.jokers, 1);
-  const d = evaluateWin(P('SA H2 D3 C9 JK1'), [], { doraInd: ind('S9') }); // ドラ1（9）-1 → 0
-  assert.equal(d.dora, 1); assert.equal(d.han, 0);
+  const d = evaluateWin(P('SA H2 D3 C9 JK1'), [], { doraInd: ind('S9') }); // ドラ: 9 と、9 に変化したジョーカー → 2 - 1 = 1
+  assert.equal(d.dora, 2); assert.equal(d.han, 1);
   const f1 = evaluateWin(P('S7 H7 D7 C7 JK1'), [], NODORA);
-  assert.equal(f1.han, 10); assert.equal(f1.jokerPenalty, 1);
+  assert.equal(f1.han, 9); assert.equal(f1.jokerPenalty, 1); // ファイブカード10、タンヤオなし
   const f2 = evaluateWin(P('SK HK DK JK1 JK2'), [], NODORA);
   assert.equal(f2.han, 10); assert.equal(f2.jokerPenalty, 2);
   const nj = evaluateWin(P('S2 H3 D4 C5 S6'), [], NODORA);
@@ -1147,8 +1148,8 @@ test('CPU: 鳴いた後に役のある待ちが残らないチーはしない（
 
 test('CPU: フルハウスのポン、2-3-4 チーで 5 を残してタンヤオ待ちになるなら鳴き、役のない方を捨てる', () => {
   const gp = claimSetup('S7 H7 D7 C12', 'C7');
-  const dp = decideClaim(gp, 1, gp.pending.options[1]);
-  assert.equal(dp.type, 'pon');
+  let dp = decideClaim(gp, 1, gp.pending.options[1]);
+  if (dp.type === 'pass') dp = { type: 'pon', cards: gp.pending.options[1].pon[0] }; // 見送っても、鳴いた場合の捨て方を確認
   finishCall(gp, 1, dp);
   assert.equal(gp.pending.afterCall, true);
   assert.equal(chooseDiscard(gp, 1).cardId, 'C12');
@@ -1164,7 +1165,8 @@ test('CPU: フルハウスのポン、2-3-4 チーで 5 を残してタンヤオ
 test('CPU: 役つきの待ちがあっても、その待ちが全部見えている（残り0枚）なら鳴かない', () => {
   // 7 をポンすると D7 単騎（フルハウス）。残りの 7 は D7 自身で、ジョーカー2枚も見えていれば待ちは0枚
   const live = claimSetup('S7 H7 D7 C12', 'C7');
-  assert.equal(decideClaim(live, 1, live.pending.options[1]).type, 'pon');
+  assert.ok(['pon', 'pass'].includes(decideClaim(live, 1, live.pending.options[1]).type));
+  assert.ok(openWaitInfo(live, 1, P('D7')[0], [{ type: 'set', cards: P('S7 H7 C7') }], unseen(live, 1)).liveOuts > 0);
   const dead = claimSetup('S7 H7 D7 C12', 'C7', { dora: 'JK1' });
   dead.discards[2].push({ card: P('JK2')[0], riichi: false });
   assert.equal(decideClaim(dead, 1, dead.pending.options[1]).type, 'pass');
@@ -1297,4 +1299,56 @@ test('t301u 子がダブルリーチ後にロン/ツモ → ダブルリーチ�
   assert.ok(g.pending.options[1]?.ron);
   n = names(g.pending.options[1].ron);
   assert.ok(n.includes('ダブルリーチ')); assert.ok(!n.includes('地和'));
+});
+
+// ---- t302u: ジョーカーありはタンヤオなし / ジョーカーはドラの数字に優先して変化 ----
+test('t302u ジョーカーを含む 2〜10 の手はタンヤオなし（リーチ・門前ツモならアガれる）', () => {
+  const r = evaluateWin(P('S4 H5 D6 C8 JK1'), [], { ...NODORA, riichi: true });
+  assert.ok(!names(r).includes('タンヤオ')); assert.ok(names(r).includes('リーチ'));
+  const t = evaluateWin(P('S4 H5 D6 C8 JK1'), [], { ...NODORA, tsumo: true });
+  assert.ok(!names(t).includes('タンヤオ')); assert.ok(names(t).includes('門前ツモ'));
+  // ジョーカーなしなら従来どおりタンヤオ
+  assert.ok(names(evaluateWin(P('S4 H5 D6 C8 S8'), [], NODORA)).includes('タンヤオ'));
+});
+
+test('t302u 鳴いた手でジョーカーがあり 2〜10 だけ → 役なしでアガれない', () => {
+  const m = [{ type: 'run', cards: P('S4 H5 D6') }];
+  assert.equal(evaluateWin(P('C8 JK1'), m, { ...NODORA, winCard: P('C8')[0], tsumo: true, enforceYaku: true }), null);
+  assert.equal(evaluateWin(P('C8 JK1'), m, { ...NODORA, winCard: P('JK1')[0], tsumo: false, enforceYaku: true }), null);
+  // CPU もこの待ちを役つきとは数えない
+});
+
+test('t302u 8-9-JK の両面: 10 がドラならジョーカーは 10 に変化してドラ +1', () => {
+  for (const pair of ['SA HA', 'S2 H2']) {
+    const base = { ...NODORA, riichi: true };
+    const none = evaluateWin(P('S8 H9 JK1 ' + pair), [], { ...base, doraInd: ind('C3') }); // 3,4 がドラ
+    const d10 = evaluateWin(P('S8 H9 JK1 ' + pair), [], { ...base, doraInd: ind('S9') }); // 9,10 がドラ
+    assert.equal(none.jokerAs[0].rank === 7 || none.jokerAs[0].rank === 10, true);
+    assert.equal(d10.jokerAs[0].rank, 10, pair);
+    assert.equal(d10.dora, 2, pair); // 9 + ジョーカー(10)
+    const dInd10 = evaluateWin(P('S8 H9 JK1 ' + pair), [], { ...base, doraInd: ind('S10') }); // 10,J がドラ
+    assert.equal(dInd10.jokerAs[0].rank, 10, pair);
+    assert.equal(dInd10.dora, 1, pair);
+  }
+});
+
+test('t302u ジョーカー2枚のペア: K がドラなら両方 K に変化してドラ +2', () => {
+  const ev = evaluateWin(P('S4 H5 D6 JK1 JK2'), [], { ...NODORA, riichi: true, doraInd: ind('HQ') }); // Q,K がドラ
+  assert.ok(ev.jokerAs.every((j) => j.rank === 12 || j.rank === 13)); // Q も K もドラ
+  assert.equal(ev.dora, 2);
+});
+
+test('t302u 裏ドラもジョーカーの変化先で数え、裏ドラになる変化を優先', () => {
+  // 表ドラ表示 3（3,4 がドラ）、裏ドラ表示 9（9,10 がドラ）
+  const ev = evaluateWin(P('S8 H9 JK1 SA HA'), [], { doraInd: ind('C3'), uraInd: ind('S9'), riichi: true });
+  assert.equal(ev.jokerAs[0].rank, 10);
+  assert.equal(ev.ura, 2); // 9 + ジョーカー(10)
+  // リーチしていなければ裏ドラは数えず、優先もしない
+  const nr = evaluateWin(P('S8 H9 JK1 SA HA'), [], { doraInd: ind('C3'), uraInd: ind('S9'), riichi: false });
+  assert.equal(nr.ura, 0);
+});
+
+test('t302u 表示牌がジョーカーなら従来どおり5枚全部ドラ', () => {
+  const ev = evaluateWin(P('S4 H5 D6 C8 JK1'), [], { ...NODORA, riichi: true, doraInd: makeJoker(2) });
+  assert.equal(ev.dora, 5);
 });

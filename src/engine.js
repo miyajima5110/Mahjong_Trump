@@ -260,7 +260,7 @@ export function isPinfu(dec, closed, winCard) {
 const isChantaRank = (r) => r === 1 || r >= 11; // チャンタ: A または J/Q/K（10は含まない）
 
 /** 1つの分解に対する役（ドラ・状況役以外）を返す */
-export function yakuForDecomposition(dec, closed) {
+export function yakuForDecomposition(dec, closed, hasJoker = false) {
   const all = dec.shape === 'B' ? dec.cards : [...dec.meld.cards, ...dec.pair];
   const ranks = all.map((c) => c.rank);
   const flush = all.every((c) => c.suit === all[0].suit);
@@ -283,20 +283,22 @@ export function yakuForDecomposition(dec, closed) {
     else if (isChantaRank(pr) && mr.some(isChantaRank)) add(YAKU.CHANTA);
     if (flush && !five) add(YAKU.FLUSH, closed ? YAKU.FLUSH.han : YAKU.FLUSH.openHan);
   }
-  if (ranks.every((r) => r >= 2 && r <= 10)) add(YAKU.TANYAO);
+  // ジョーカーを使った手はタンヤオにならない
+  if (!hasJoker && ranks.every((r) => r >= 2 && r <= 10)) add(YAKU.TANYAO);
   return list;
 }
 
 /**
  * ドラの枚数。
  * 表示牌がジョーカーなら5枚全部がドラ（ジョーカー自身も数える）。
- * 表示牌が通常カードなら、その数字と次の数字（ジョーカーはドラにならない）。
+ * 表示牌が通常カードなら、その数字と次の数字。
+ * ジョーカーは変化した数字（rank）でドラを数える。変化前（rank 0）のジョーカーは数えない。
  */
 export function countDora(cards, indicator) {
   if (!indicator) return 0;
   if (indicator.joker) return cards.length;
   const dr = doraRanksOf(indicator);
-  return cards.filter((c) => !c.joker && dr.includes(c.rank)).length;
+  return cards.filter((c) => (!c.joker || c.asJoker) && dr.includes(c.rank)).length;
 }
 
 /**
@@ -306,12 +308,19 @@ export function countDora(cards, indicator) {
 export function evaluateWin(hand, melds = [], ctx = {}) {
   if (!isWinningShape(hand, melds)) return null;
   const closed = melds.length === 0;
+  const hasJoker = hand.some((c) => c.joker) || melds.some((m) => m.cards.some((c) => c.joker));
+  const doraOf = (cards) => countDora(cards, ctx.doraInd) + (ctx.riichi ? countDora(cards, ctx.uraInd) : 0);
   let best = null;
   for (const concrete of jokerAssignments(hand, melds)) {
     for (const dec of decompositions(concrete, melds)) {
-      const yaku = yakuForDecomposition(dec, closed);
+      const yaku = yakuForDecomposition(dec, closed, hasJoker);
       const yh = yaku.reduce((s, y) => s + y.han, 0);
-      if (!best || yh > best.yakuHan) best = { dec, yaku, yakuHan: yh, concrete };
+      // ジョーカーの変化先は、役＋ドラ（裏ドラ）の合計がいちばん高いものを選ぶ（同点ならドラが多い方）
+      const resolved = dec.shape === 'B' ? dec.cards : [...dec.meld.cards, ...dec.pair];
+      const dh = hasJoker ? doraOf(resolved) : 0;
+      if (!best || yh + dh > best.yakuHan + best.doraHan || (yh + dh === best.yakuHan + best.doraHan && dh > best.doraHan)) {
+        best = { dec, yaku, yakuHan: yh, doraHan: dh, concrete: hasJoker ? resolved : concrete };
+      }
     }
   }
   if (!best) return null;
@@ -324,7 +333,7 @@ export function evaluateWin(hand, melds = [], ctx = {}) {
       const tagged = concrete.map((c) => (c.id === winId ? { ...c, winCard: true } : c));
       for (const dec of decompositions(tagged, melds)) {
         if (dec.shape !== 'A' || dec.meld.type !== 'run') continue;
-        const sameYaku = yakuForDecomposition(dec, true).reduce((s, y) => s + y.han, 0);
+        const sameYaku = yakuForDecomposition(dec, true, hasJoker).reduce((s, y) => s + y.han, 0);
         if (sameYaku !== best.yakuHan) continue;
         const wc = tagged.find((c) => c.id === winId);
         if (wc && isPinfu(dec, true, wc)) { pinfu = true; break; }
@@ -360,8 +369,10 @@ export function evaluateWin(hand, melds = [], ctx = {}) {
   }
   const yakuHan = yaku.reduce((s, y) => s + y.han, 0);
   const all = [...hand, ...melds.flatMap((m) => m.cards)];
-  const dora = countDora(all, ctx.doraInd);
-  const ura = ctx.riichi ? countDora(all, ctx.uraInd) : 0;
+  // ドラはジョーカーが変化した数字も含めて数える
+  const doraCards = hasJoker ? best.concrete : all;
+  const dora = countDora(doraCards, ctx.doraInd);
+  const ura = ctx.riichi ? countDora(doraCards, ctx.uraInd) : 0;
   const jokers = all.filter((c) => c.joker).length;
   const hanBeforeJoker = yakuHan + dora + ura;
   const jokerPenalty = Math.min(jokers, hanBeforeJoker); // 合計0翻未満にはしない
