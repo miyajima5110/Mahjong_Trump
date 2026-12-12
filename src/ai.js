@@ -33,6 +33,7 @@ export function tenpaiValue(game, seat, hand, melds, un, assumeRiichi = false, m
 /** 自分の最初のツモなら天和/地和の見込みを入れる */
 function sitCtx(game, seat) {
   if (!game.inFirstCycle || !game.inFirstCycle() || game.drawCount[seat] !== 0) return {};
+  if (game.discards[seat].length > 0 || game.riichi[seat] || game.doubleRiichi[seat]) return {};
   return seat === game.dealer ? { tenhou: true } : { chiihou: true };
 }
 

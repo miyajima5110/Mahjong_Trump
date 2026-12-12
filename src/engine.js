@@ -345,8 +345,11 @@ export function evaluateWin(hand, melds = [], ctx = {}) {
   if (ctx.riichi && ctx.ippatsu) sit.push(YAKU.IPPATSU);
   if (ctx.haitei) sit.push(YAKU.HAITEI);
   if (ctx.houtei) sit.push(YAKU.HOUTEI);
-  if (ctx.tenhou) sit.push(YAKU.TENHOU);
-  if (ctx.chiihou) sit.push(YAKU.CHIIHOU);
+  // 天和・地和はリーチ（ダブルリーチ）とは複合しない。リーチ中なら天和・地和は無視する
+  if (!ctx.riichi && !ctx.doubleRiichi) {
+    if (ctx.tenhou) sit.push(YAKU.TENHOU);
+    if (ctx.chiihou) sit.push(YAKU.CHIIHOU);
+  }
   for (const y of sit) yaku.push({ key: y.key, name: y.name, han: y.han });
   // 役なしアガリ不可: 1翻以上の役、リーチ、門前ツモ、平和 のどれもなければアガれない（ドラだけでは役にならない）
   const qualified = yaku.some((y) => y.han > 0 || ['riichi', 'menzenTsumo', 'pinfu'].includes(y.key));
@@ -422,7 +425,7 @@ export class Game {
   inFirstCycle() { return !this.anyCall && this.drawCount[this.dealer] <= 1; }
   firstCycleYaku(seat) {
     // 自分の最初の番を終えて捨てた人は、最初の1巡でも天和・地和にならない
-    if (!this.inFirstCycle() || this.discards[seat].length > 0) return { tenhou: false, chiihou: false };
+    if (!this.inFirstCycle() || this.discards[seat].length > 0 || this.riichi[seat] || this.doubleRiichi[seat]) return { tenhou: false, chiihou: false };
     return { tenhou: seat === this.dealer, chiihou: seat !== this.dealer };
   }
 

@@ -1246,3 +1246,55 @@ test('t299u ジュンチャン: 5枚すべて A/J/Q/K（+ジョーカー）な�
   const e = evaluateWin(P('SA HA DA CA JK1'), [], NODORA); // ファイブカード + ジュンチャン
   assert.ok(names(e).includes('ジュンチャン')); assert.ok(names(e).includes('ファイブカード'));
 });
+
+// ---- t301u: 天和・地和はリーチ・ダブルリーチと複合しない ----
+test('t301u evaluateWin: リーチ・ダブルリーチ中は天和・地和を無視する', () => {
+  const a = evaluateWin(P('S3 H4 D5 C8 S8'), [], { ...NODORA, riichi: true, doubleRiichi: true, tenhou: true, tsumo: true });
+  assert.ok(names(a).includes('リーチ')); assert.ok(names(a).includes('ダブルリーチ'));
+  assert.ok(!names(a).includes('天和'));
+  const b = evaluateWin(P('S3 H4 D5 C8 S8'), [], { ...NODORA, riichi: true, doubleRiichi: true, chiihou: true });
+  assert.ok(names(b).includes('ダブルリーチ')); assert.ok(!names(b).includes('地和'));
+  const c = evaluateWin(P('S3 H4 D5 C8 S8'), [], { ...NODORA, riichi: true, chiihou: true });
+  assert.ok(!names(c).includes('地和'));
+  // リーチなしなら従来どおり
+  assert.ok(names(evaluateWin(P('S3 H4 D5 C8 S8'), [], { ...NODORA, tenhou: true, tsumo: true })).includes('天和'));
+});
+
+test('t301u 親がダブルリーチ後にロン/ツモ → ダブルリーチあり、天和なし', () => {
+  // ロン
+  let g = realGame({ hands: ['S3 H4 D5 C8', 'S2 H6 D10 C12', 'C2 D4 C6 C10', 'D9 H10 HQ H2'], draws: ['S11', 'S8', 'C7'] });
+  g.discard(0, 'S11', { riichi: true }); passClaims(g);
+  assert.equal(g.doubleRiichi[0], true);
+  g.discard(1, 'S8');
+  let n = names(g.pending.options[0].ron);
+  assert.ok(n.includes('ダブルリーチ')); assert.ok(!n.includes('天和'));
+  assert.deepEqual(g.firstCycleYaku(0), { tenhou: false, chiihou: false });
+  // ツモ（一発ツモ）
+  g = realGame({ hands: ['S3 H4 D5 C8', 'S2 H6 D10 C12', 'C2 D4 C6 C10', 'D9 H10 HQ H2'], draws: ['S11', 'C7', 'D7', 'H7', 'S8'] });
+  g.discard(0, 'S11', { riichi: true }); passClaims(g);
+  disc(g, 1, 'C7'); disc(g, 2, 'D7'); disc(g, 3, 'H7');
+  assert.equal(g.pending.seat, 0);
+  n = names(g.tsumoEval(0));
+  assert.ok(n.includes('ダブルリーチ')); assert.ok(n.includes('一発')); assert.ok(!n.includes('天和'));
+});
+
+test('t301u 子がダブルリーチ後にロン/ツモ → ダブルリーチあり、地和なし', () => {
+  // ツモ
+  let g = realGame({ hands: ['C2 D6 H10 C12', 'S3 H4 D5 C8', 'D4 C6 C10 H11', 'D9 S10 HQ H2'], draws: ['D2', 'C7', 'S8', 'D7', 'H7', 'H8'] });
+  disc(g, 0, 'D2');
+  g.discard(1, 'C7', { riichi: true }); passClaims(g);
+  assert.equal(g.doubleRiichi[1], true);
+  disc(g, 2, 'S8'); disc(g, 3, 'D7'); disc(g, 0, 'H7');
+  assert.equal(g.pending.seat, 1);
+  let n = names(g.tsumoEval(1));
+  assert.ok(n.includes('ダブルリーチ')); assert.ok(!n.includes('地和'));
+  // ロン: 子1がダブルリーチ → 子2の捨て札でロン
+  g = realGame({ hands: ['C2 D6 H10 C12', 'S3 H4 D5 C8', 'S8 C6 C10 H11', 'D9 S10 HQ H2'], draws: ['D2', 'C7', 'D7'] });
+  disc(g, 0, 'D2');
+  g.discard(1, 'C7', { riichi: true }); passClaims(g);
+  assert.equal(g.doubleRiichi[1], true);
+  g.discard(2, 'S8');
+  assert.ok(g.pending.options[1]?.ron);
+  n = names(g.pending.options[1].ron);
+  assert.ok(n.includes('ダブルリーチ')); assert.ok(!n.includes('地和'));
+});

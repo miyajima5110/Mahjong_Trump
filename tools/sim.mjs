@@ -4,6 +4,7 @@ import { cpuTurn, cpuClaims } from '../src/ai.js';
 const N = Number(process.argv[2] || 200);
 const st = { matches: 0, rounds: 0, ron: 0, tsumo: 0, draw: 0, zeroHanWins: 0, riichi: 0, calls: 0, jokerDiscards: 0, winsWithJoker: 0, hanSum: 0, wins: 0, maxScore: -999, minScore: 999, maxHan: 0 };
 const yakuCount = {};
+let riichiTenhouConflict = 0;
 let handsTotal = 0, renchanTotal = 0, maxHands = 0;
 let jokerIndicatorRounds = 0, bothJokerIndicatorRounds = 0;
 const t0 = Date.now();
@@ -35,10 +36,12 @@ for (let seed = 1000; seed < 1000 + N; seed++) {
       if (h.eval.winScore === 0) st.zeroHanWins++;
       if (h.eval.cards.some((c) => c.joker)) st.winsWithJoker++;
       for (const y of h.eval.yaku) yakuCount[y.name] = (yakuCount[y.name] || 0) + 1;
+      const ks = h.eval.yaku.map((y) => y.key);
+      if ((ks.includes('riichi') || ks.includes('doubleRiichi')) && (ks.includes('tenhou') || ks.includes('chiihou'))) riichiTenhouConflict++;
     }
   }
   st.maxScore = Math.max(st.maxScore, ...g.scores); st.minScore = Math.min(st.minScore, ...g.scores);
 }
 st.avgHan = +(st.hanSum / st.wins).toFixed(2);
 st.ms = Date.now() - t0;
-console.log(JSON.stringify({ ...st, handsTotal, avgHandsPerMatch: +(handsTotal / N).toFixed(2), renchanTotal, maxHandsInMatch: maxHands, jokerIndicatorRounds, bothJokerIndicatorRounds, yakuCount }, null, 1));
+console.log(JSON.stringify({ ...st, handsTotal, avgHandsPerMatch: +(handsTotal / N).toFixed(2), renchanTotal, maxHandsInMatch: maxHands, jokerIndicatorRounds, bothJokerIndicatorRounds, riichiTenhouConflict, yakuCount }, null, 1));
