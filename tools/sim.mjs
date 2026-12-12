@@ -4,6 +4,7 @@ import { cpuTurn, cpuClaims } from '../src/ai.js';
 const N = Number(process.argv[2] || 200);
 const st = { matches: 0, rounds: 0, ron: 0, tsumo: 0, draw: 0, zeroHanWins: 0, riichi: 0, calls: 0, jokerDiscards: 0, winsWithJoker: 0, hanSum: 0, wins: 0, maxScore: -999, minScore: 999, maxHan: 0 };
 const yakuCount = {};
+let jokerIndicatorRounds = 0, bothJokerIndicatorRounds = 0;
 const t0 = Date.now();
 for (let seed = 1000; seed < 1000 + N; seed++) {
   const g = new Game({ rng: makeRng(seed) });
@@ -17,6 +18,8 @@ for (let seed = 1000; seed < 1000 + N; seed++) {
     else {
       if (g.scores.reduce((a, b) => a + b, 0) !== 40) throw new Error('sum != 40 seed ' + seed);
       st.jokerDiscards += g.discards.flat().filter((d) => d.card.joker).length;
+      if (g.doraInd.joker || g.uraInd.joker) jokerIndicatorRounds++;
+      if (g.doraInd.joker && g.uraInd.joker) bothJokerIndicatorRounds++;
       g.nextRound();
     }
   }
@@ -36,4 +39,4 @@ for (let seed = 1000; seed < 1000 + N; seed++) {
 }
 st.avgHan = +(st.hanSum / st.wins).toFixed(2);
 st.ms = Date.now() - t0;
-console.log(JSON.stringify({ ...st, yakuCount }, null, 1));
+console.log(JSON.stringify({ ...st, jokerIndicatorRounds, bothJokerIndicatorRounds, yakuCount }, null, 1));

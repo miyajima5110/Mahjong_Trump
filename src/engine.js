@@ -24,6 +24,8 @@ export const YAKU = {
   IPPATSU: { key: 'ippatsu', name: '一発', han: 1 },
   HAITEI: { key: 'haitei', name: '海底摸月', han: 1 },
   HOUTEI: { key: 'houtei', name: '河底撈魚', han: 1 },
+  TENHOU: { key: 'tenhou', name: '天和', han: 2 },
+  CHIIHOU: { key: 'chiihou', name: '地和', han: 2 },
 };
 export const JOKER_COUNT = 2;
 
@@ -208,7 +210,7 @@ export function jokerAssignments(hand, melds = []) {
 }
 
 const isTerminal = (r) => r === 1 || r === 13; // ジュンチャン: A または K
-const isChantaRank = (r) => r === 1 || r >= 10; // チャンタ: A または 10/J/Q/K
+const isChantaRank = (r) => r === 1 || r >= 11; // チャンタ: A または J/Q/K（10は含まない）
 
 /** 1つの分解に対する役（ドラ・状況役以外）を返す */
 export function yakuForDecomposition(dec, closed) {
@@ -233,20 +235,25 @@ export function yakuForDecomposition(dec, closed) {
     else if (isChantaRank(pr) && mr.some(isChantaRank)) add(YAKU.CHANTA);
     if (flush && !five) add(YAKU.FLUSH, closed ? YAKU.FLUSH.han : YAKU.FLUSH.openHan);
   }
-  if (ranks.every((r) => r >= 2 && r <= 9)) add(YAKU.TANYAO);
+  if (ranks.every((r) => r >= 2 && r <= 10)) add(YAKU.TANYAO);
   return list;
 }
 
-/** ドラの枚数（ジョーカーはドラにならない） */
+/**
+ * ドラの枚数。
+ * 表示牌がジョーカーなら5枚全部がドラ（ジョーカー自身も数える）。
+ * 表示牌が通常カードなら、その数字と次の数字（ジョーカーはドラにならない）。
+ */
 export function countDora(cards, indicator) {
   if (!indicator) return 0;
+  if (indicator.joker) return cards.length;
   const dr = doraRanksOf(indicator);
   return cards.filter((c) => !c.joker && dr.includes(c.rank)).length;
 }
 
 /**
  * アガリの評価。成立しなければ null。
- * ctx: { doraInd, uraInd, riichi, isDealer, doubleRiichi, ippatsu, haitei, houtei }
+ * ctx: { doraInd, uraInd, riichi, isDealer, doubleRiichi, ippatsu, haitei, houtei, tenhou, chiihou }
  */
 export function evaluateWin(hand, melds = [], ctx = {}) {
   if (!isWinningShape(hand, melds)) return null;
@@ -266,6 +273,8 @@ export function evaluateWin(hand, melds = [], ctx = {}) {
   if (ctx.riichi && ctx.ippatsu) sit.push(YAKU.IPPATSU);
   if (ctx.haitei) sit.push(YAKU.HAITEI);
   if (ctx.houtei) sit.push(YAKU.HOUTEI);
+  if (ctx.tenhou) sit.push(YAKU.TENHOU);
+  if (ctx.chiihou) sit.push(YAKU.CHIIHOU);
   for (const y of sit) yaku.push({ key: y.key, name: y.name, han: y.han });
   const yakuHan = yaku.reduce((s, y) => s + y.han, 0);
   const all = [...hand, ...melds.flatMap((m) => m.cards)];
@@ -329,21 +338,10 @@ export class Game {
   }
 
   startRound(presetDeck) {
-    // presetDeck は「末尾から引く」順（テスト用）。通常は表示牌2枚をジョーカー以外の52枚から抜き、
-    // 残り50枚＋ジョーカー2枚を混ぜ直して配る
-    let deck;
-    if (presetDeck) {
-      deck = [...presetDeck];
-      this.doraInd = deck.pop();
-      this.uraInd = deck.pop();
-    } else {
-      const nat = shuffle(makeNaturalDeck(), this.rng);
-      this.doraInd = nat.pop();
-      this.uraInd = nat.pop();
-      const jokers = [];
-      for (let i = 1; i <= JOKER_COUNT; i++) jokers.push(makeJoker(i));
-      deck = shuffle([...nat, ...jokers], this.rng);
-    }
+    // 54枚全部を混ぜてから、表ドラ表示牌・裏ドラ表示牌を1枚ずつ取る（ジョーカーも表示牌になりうる）
+    const deck = presetDeck ? [...presetDeck] : shuffle(makeDeck(), this.rng);
+    this.doraInd = deck.pop();
+    this.uraInd = deck.pop();
     this.hands = [[], [], [], []];
     for (let k = 0; k < 4; k++) for (let i = 0; i < 4; i++) this.hands[(this.dealer + i) % 4].push(deck.pop());
     this.wall = deck;
@@ -356,6 +354,7 @@ export class Game {
     this.doubleRiichi = [false, false, false, false];
     this.firstDiscardDone = [false, false, false, false];
     this.anyCall = false;
+    this.drawCount = [0, 0, 0, 0];
     this.result = null;
     this.lastDiscard = null;
     this.drawn = null;
@@ -372,6 +371,7 @@ export class Game {
     this.hands[seat].push(c);
     this.drawn = c;
     this.furitenTemp[seat] = false;
+    this.drawCount[seat]++;
     this.turnCount++;
     this.pending = { kind: 'discard', seat, afterCall: false };
     this._log({ type: 'draw', seat });
@@ -381,7 +381,9 @@ export class Game {
   tsumoEval(seat) {
     const p = this.pending;
     if (p.kind !== 'discard' || p.seat !== seat || p.afterCall) return null;
-    return evaluateWin(this.hands[seat], this.melds[seat], { ...this.ctxFor(seat), haitei: this.wall.length === 0 });
+    return evaluateWin(this.hands[seat], this.melds[seat], { ...this.ctxFor(seat), haitei: this.wall.length === 0,
+      tenhou: seat === this.dealer && this.drawCount[seat] === 1,
+      chiihou: seat !== this.dealer && this.drawCount[seat] === 1 && !this.anyCall });
   }
 
   isLocked(seat) { return this.riichi[seat]; }

@@ -28,7 +28,9 @@ function el(tag, cls, html) {
 }
 
 function isDoraRank(r) {
-  return !!game && !!game.doraInd && doraRanksOf(game.doraInd).includes(r);
+  if (!game || !game.doraInd) return false;
+  if (game.doraInd.joker) return true;
+  return doraRanksOf(game.doraInd).includes(r);
 }
 
 function cardEl(c, size = '', { dora = true } = {}) {
@@ -52,8 +54,8 @@ const rankList = (rs) => rs.map((r) => RANK_LABEL[r]).join('・');
 // ---- 役の説明 ----
 const YAKU_DOC = [
   ['役なし', '0翻', '面子（順子 or 刻子）＋雀頭の形だけ。ドラが無ければ本当に0点アガリ（±0）。', 'SA H2 D3 C9 S9'],
-  ['タンヤオ', '1翻', '5枚すべてが2〜9（A・10・J・Q・Kを含まない）。', 'S3 H4 D5 C8 S8'],
-  ['チャンタ', '1翻', '面子と雀頭の両方に A または 10・J・Q・K を含む（鳴いても1翻）。', 'S8 H9 D10 CJ SJ'],
+  ['タンヤオ', '1翻', '5枚すべてが2〜10（A・J・Q・Kを含まない）。', 'S8 H9 D10 C8 S8'],
+  ['チャンタ', '1翻', '面子と雀頭の両方に A または J・Q・K を含む（10は含まない。鳴いても1翻）。', 'S9 H10 DJ CJ SJ'],
   ['フルハウス', '1翻', '刻子（同じ数字3枚）＋雀頭。', 'S5 H5 D5 C8 S8'],
   ['ストレート', '2翻', '5枚の連番。A-2-3-4-5 〜 10-J-Q-K-A。門前（鳴きなし）のみ。', 'S2 H3 D4 C5 S6'],
   ['ジュンチャン', '2翻', '面子と雀頭の両方に A または K を含む。チャンタとは重複しない（鳴いても2翻）。', 'SA H2 D3 CK SK'],
@@ -66,6 +68,8 @@ const YAKU_DOC = [
   ['一発', '+1翻', 'リーチしてから1巡以内（自分の次の打牌まで）にアガる。間にポン・チーが入ると消える。', ''],
   ['海底摸月（ハイテイ）', '+1翻', '山の最後の1枚でツモアガリ。', ''],
   ['河底撈魚（ホウテイ）', '+1翻', '最後のツモの後の捨て札でロンアガリ。', ''],
+  ['天和', '+2翻', '親が局の最初のツモ（誰も捨てていない状態）でツモアガリ。', ''],
+  ['地和', '+2翻', '子が自分の最初のツモでツモアガリ。それまでに誰かがポン・チーしていたら不成立。', ''],
 ];
 function buildRules() {
   const b = $('#yakuBody');
@@ -84,6 +88,7 @@ function buildRules() {
     '<h3>ドラ</h3><ul>' +
     '<li>表ドラ表示牌と裏ドラ表示牌の2枚だけ（カンなし）。</li>' +
     '<li>表示牌の<b>数字そのもの</b>と<b>次の数字</b>がドラ（マーク不問、Kの次はA）。1枚につき+1翻。</li>' +
+    '<li>54枚全部を混ぜてから表示牌を取るので、<b>表示牌がジョーカー</b>になることもある。その場合は<b>アガリの5枚全部がドラ（+5翻）</b>。表と裏の両方がジョーカーでリーチアガリならドラだけで+10翻。</li>' +
     '<li>裏ドラはリーチしてアガったときだけ有効。</li></ul>' +
     '<h3>点数</h3><ul>' +
     '<li>アガリ点＝合計翻数。<b>親は×1.5（小数点以下切り捨て）</b>。</li>' +
@@ -97,7 +102,7 @@ function buildRules() {
     '<li><b>フリテン</b>（ロンできない。ツモは可）：<br>①自分の待ちの数字を自分で捨てている（ジョーカーを捨てていたら聴牌中は常にフリテン）<br>②ロンを見逃したら、次の自分のツモまでロン不可（同巡内フリテン）<br>③リーチ中にロンを見逃したら、その局はずっとロン不可</li></ul>' +
     '<h3>ジョーカー（2枚）</h3><ul>' +
     '<li>どの数字・どのマークの代わりにもなる。いちばん翻が高くなるように自動で当てはめる。</li>' +
-    '<li><b>ジョーカー自体はドラにならない</b>（ドラは本物のカードだけ数える）。表示牌にジョーカーは出ない。</li>' +
+    '<li><b>表示牌が通常カードのとき、ジョーカー自体はドラにならない</b>（ドラは本物のカードだけ数える）。表示牌がジョーカーのときは5枚全部がドラなので、手の中のジョーカーも1枚として数える。</li>' + +
     '<li>捨てられたジョーカーでもロンできる（聴牌ならどの待ちにもなる）。ポン・チーには使えない。</li>' +
     '<li>フォーカード（4枚＋関係ない1枚）は相変わらずアガリにならない。4枚＋ジョーカーならファイブカード。</li></ul>' +
     '<h3>役一覧</h3>';
@@ -112,8 +117,13 @@ function buildRules() {
     r.appendChild(it);
   }
   const d = el('div', 'yaku-item');
-  d.innerHTML = '<div class="yh"><span>表ドラ / 裏ドラ</span><span class="h">1枚+1翻</span></div><div class="yd">例：表示牌が♥5なら、5と6がドラ。表示牌がKならKとA。表と裏が同じ数字なら両方数える。<b>ジョーカーはドラにならない。</b></div>';
+  d.innerHTML = '<div class="yh"><span>表ドラ / 裏ドラ</span><span class="h">1枚+1翻</span></div><div class="yd">例：表示牌が♥5なら、5と6がドラ。表示牌がKならKとA。表と裏が同じ数字なら両方数える。<b>表示牌が通常カードのとき、ジョーカーはドラにならない。</b></div>';
   r.appendChild(d);
+  const dj = el('div', 'yaku-item');
+  dj.innerHTML = '<div class="yh"><span>表示牌がジョーカー</span><span class="h">+5翻</span></div><div class="yd">表示牌がジョーカーなら、アガリの5枚全部がドラ（1枚につき+1翻で合計+5翻）。裏ドラ表示牌がジョーカーのときは、リーチしてアガった場合だけ+5翻。</div>';
+  const exj = el('div', 'ex'); exj.appendChild(cardEl({ id: 'JK1', suit: 'JK', rank: 0, joker: true }, 'md'));
+  dj.appendChild(exj);
+  r.appendChild(dj);
   b.appendChild(r);
 }
 
@@ -144,7 +154,7 @@ function render() {
   $('#wallLeft').textContent = '残り' + (g.wall ? g.wall.length : 0) + '枚';
   const dc = $('#doraCard'); dc.innerHTML = '';
   if (g.doraInd) dc.appendChild(cardEl(g.doraInd, 'sm', { dora: false }));
-  $('#doraRanks').textContent = 'ドラ: ' + rankList(doraRanksOf(g.doraInd));
+  $('#doraRanks').textContent = g.doraInd?.joker ? 'ドラ: ALL(全部)' : 'ドラ: ' + rankList(doraRanksOf(g.doraInd));
 
   const p = g.pending;
   const turnSeat = p.kind === 'discard' ? p.seat : null;
@@ -379,7 +389,7 @@ function showResult() {
     }
     b.appendChild(cards);
     const y = el('div', 'res-yaku');
-    for (const yk of ev.yaku) y.appendChild(el('div', '', '<span>' + yk.name + '</span><span>' + (yk.han > 0 && ['doubleRiichi', 'ippatsu', 'haitei', 'houtei'].includes(yk.key) ? '+' : '') + yk.han + '翻</span>'));
+    for (const yk of ev.yaku) y.appendChild(el('div', '', '<span>' + yk.name + '</span><span>' + (yk.han > 0 && ['doubleRiichi', 'ippatsu', 'haitei', 'houtei', 'tenhou', 'chiihou'].includes(yk.key) ? '+' : '') + yk.han + '翻</span>'));
     for (const ja of ev.jokerAs || []) y.appendChild(el('div', 'joker-as', '<span>🃏 ジョーカー → ' + SUIT_SYMBOL[ja.suit] + RANK_LABEL[ja.rank] + ' として</span><span></span>'));
     const indRow = (label, ind, n) => {
       const d = el('div', '');

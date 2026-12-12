@@ -52,14 +52,37 @@ test('フルハウス 1翻（+タンヤオで2翻）', () => {
   assert.equal(han(ev), 2);
 });
 
-test('チャンタ 1翻（10/J/Q/K/A を面子と雀頭の両方に）', () => {
+test('チャンタ 1翻（A/J/Q/K を面子と雀頭の両方に。10は含まない）', () => {
   const ev = evaluateWin(P('S10 HJ DQ CQ SQ'), [], NODORA);
-  // J-Q-K? ここは 10-J-Q 順子 + Q Q ペア
+  // 10-J-Q 順子 + Q Q ペア。10-J-Q にはJ/Qが含まれる
   assert.ok(names(ev).includes('チャンタ'));
   assert.equal(names(ev).includes('ジュンチャン'), false);
-  const ev2 = evaluateWin(P('S8 H9 D10 CJ SJ'), [], NODORA);
+  const ev2 = evaluateWin(P('S9 H10 DJ CJ SJ'), [], NODORA);
   assert.deepEqual(names(ev2), ['チャンタ']);
   assert.equal(han(ev2), 1);
+});
+
+test('10はチャンタではなくタンヤオ（2〜10）', () => {
+  // 8-9-10 順子 + 10 10 ペア：全部2〜10 → タンヤオ、チャンタではない
+  const ev = evaluateWin(P('S8 H9 D10 C10 H10'), [], NODORA);
+  assert.deepEqual(names(ev), ['タンヤオ']);
+  assert.equal(han(ev), 1);
+  // 8-9-10 + J J：Jを含むのでタンヤオではない。面子8-9-10にA/J/Q/Kがないのでチャンタでもない → 役なし
+  const ev2 = evaluateWin(P('S8 H9 D10 CJ SJ'), [], NODORA);
+  assert.deepEqual(names(ev2), ['役なし']);
+  // 10-J-Q + 10 10 → Jを含むのでタンヤオではない。雀頭10はA/J/Q/Kではないのでチャンタでもない → 役なし
+  const ev3 = evaluateWin(P('S10 HJ DQ C10 H10'), [], NODORA);
+  assert.deepEqual(names(ev3), ['役なし']);
+  // 9-10-J + J J → 面子にJ、雀頭J → チャンタ（タンヤオではない）
+  const ev3b = evaluateWin(P('S9 H10 DJ CJ SJ'), [], NODORA);
+  assert.deepEqual(names(ev3b), ['チャンタ']);
+  // ジョーカーを10として当てはめても 2〜10
+  const ev4 = evaluateWin(P('S8 H9 D10 C10 JK1'), [], NODORA);
+  assert.ok(names(ev4).includes('タンヤオ'));
+  assert.ok(!names(ev4).includes('チャンタ'));
+  // ジョーカー: 9-10-J + J J ではなく、J J J + 9 9 ならチャンタ
+  const ev5 = evaluateWin(P('SQ HQ DQ CJ JK1'), [], NODORA);
+  assert.ok(names(ev5).includes('チャンタ'));
 });
 
 test('ジュンチャン 2翻（A/K）はチャンタと重複しない', () => {
@@ -256,7 +279,11 @@ test('ツモ成立（親・フルハウス+タンヤオ 2翻×1.5=3）と端数�
   });
   const ev = g.tsumoEval(0);
   assert.ok(ev);
-  assert.equal(ev.winScore, 3);
+  g.drawCount[0] = 2; // 天和(+2)を外して計算を確認
+  const ev2 = g.tsumoEval(0);
+  assert.equal(ev2.winScore, 3);
+  assert.equal(ev.winScore, 6, '親の最初のツモは天和+2で 4翻×1.5=6');
+  g.drawCount[0] = 2;
   g.tsumo(0);
   assert.deepEqual(g.scores, [13, 9, 9, 9]);
   assert.equal(g.scores.reduce((a, b) => a + b), 4 * START_SCORE);
@@ -268,6 +295,7 @@ test('0翻アガリは点数移動なし', () => {
     hands: [P('SA H2 D3 C8'), P('S4 H6 D6 C9'), P('C2 C4 C6 C10'), P('D9 D10 HK H7')],
     wall: P('S8'),
   });
+  g.drawCount[0] = 2; // 天和を外す
   const ev = g.tsumoEval(0);
   assert.equal(ev.han, 0); assert.equal(ev.winScore, 0);
   g.tsumo(0);
@@ -388,9 +416,39 @@ test('流局: 山が尽きたら点数移動なし', () => {
 
 
 // ================= ジョーカー =================
-test('表示牌は毎局ジョーカー以外（200局）', () => {
+test('表示牌にもジョーカーが出ることがある（54枚を混ぜて取る）', () => {
   const g = new Game({ rng: makeRng(77) });
-  for (let i = 0; i < 200; i++) { g.startRound(); assert.ok(!g.doraInd.joker && !g.uraInd.joker); assert.ok(g.doraInd.rank >= 1); }
+  let jokerInd = 0;
+  for (let i = 0; i < 400; i++) {
+    g.startRound();
+    const all = [...g.wall, ...g.hands.flat(), g.doraInd, g.uraInd];
+    assert.equal(new Set(all.map((c) => c.id)).size, 54);
+    if (g.doraInd.joker || g.uraInd.joker) jokerInd++;
+  }
+  assert.ok(jokerInd > 0, '表示牌にジョーカーが出る');
+});
+
+test('表示牌がジョーカーなら5枚全部がドラ（+5翻）', () => {
+  const jk = makeJoker(1);
+  const ev = evaluateWin(P('S3 H4 D5 C8 S8'), [], { doraInd: jk, uraInd: ind('C2') });
+  assert.equal(ev.dora, 5);
+  assert.equal(ev.ura, 0);
+  assert.equal(ev.han, 1 + 5);
+  // 手の中のジョーカーも数える
+  const ev2 = evaluateWin(P('S3 H4 D5 C8 JK2'), [], { doraInd: jk });
+  assert.equal(ev2.dora, 5);
+  // 裏ドラ表示牌がジョーカー：リーチアガリのときだけ +5
+  const noR = evaluateWin(P('S3 H4 D5 C8 S8'), [], { doraInd: ind('C2'), uraInd: jk, riichi: false });
+  assert.equal(noR.ura, 0);
+  const r = evaluateWin(P('S3 H4 D5 C8 S8'), [], { doraInd: ind('C2'), uraInd: jk, riichi: true });
+  assert.equal(r.ura, 5);
+  // 両方ジョーカーでリーチ → +10
+  const both = evaluateWin(P('S3 H4 D5 C8 S8'), [], { doraInd: jk, uraInd: makeJoker(2), riichi: true });
+  assert.equal(both.dora + both.ura, 10);
+  // 鳴いた面子も含めて5枚
+  const m = [{ type: 'run', cards: P('S3 H4 D5') }];
+  assert.equal(evaluateWin(P('C8 S8'), m, { doraInd: jk }).dora, 5);
+  assert.equal(countDora([makeJoker(2)], jk), 1);
 });
 
 test('ジョーカー: 面子＋雀頭の代わり（雀頭・順子・刻子）', () => {
@@ -614,6 +672,7 @@ test('海底摸月: 最後の1枚でツモ +1翻', () => {
   g.startRound();
   g.doraInd = ind('C12'); g.uraInd = ind('H12');
   g.wall = [];
+  g.drawCount[0] = 3; // 天和ではない
   giveTurn(g, 0, P('S3 H4 D5 C8 S8'), P('S8')[0]);
   const ev = g.tsumoEval(0);
   assert.deepEqual(names(ev), ['タンヤオ', '海底摸月']);
@@ -637,6 +696,64 @@ test('河底撈魚: 最後のツモの後の捨て札でロン +1翻', () => {
   passAll(g);
   assert.equal(g.result.type, 'ron');
   assert.ok(names(g.result.eval).includes('河底撈魚'));
+});
+
+test('天和: 親が局の最初のツモでアガると +2翻', () => {
+  const g = new Game({ rng: makeRng(21) });
+  g.startRound();
+  g.doraInd = ind('C12'); g.uraInd = ind('H12');
+  giveTurn(g, 0, P('S3 H4 D5 C8 S8'), P('S8')[0]);
+  g.drawCount = [1, 0, 0, 0];
+  const ev = g.tsumoEval(0);
+  assert.ok(names(ev).includes('天和'));
+  assert.equal(ev.han, 1 + 2);
+  // 親の2回目のツモでは付かない
+  g.drawCount[0] = 2;
+  assert.ok(!names(g.tsumoEval(0)).includes('天和'));
+});
+
+test('地和: 子が自分の最初のツモでアガると +2翻、それまでに鳴きがあれば不成立', () => {
+  const g = new Game({ rng: makeRng(22) });
+  g.startRound();
+  g.doraInd = ind('C12'); g.uraInd = ind('H12');
+  giveTurn(g, 1, P('S3 H4 D5 C8 S8'), P('S8')[0]);
+  g.drawCount = [1, 1, 0, 0];
+  g.anyCall = false;
+  const ev = g.tsumoEval(1);
+  assert.ok(names(ev).includes('地和'));
+  assert.ok(!names(ev).includes('天和'));
+  assert.equal(ev.han, 3);
+  g.anyCall = true;
+  assert.ok(!names(g.tsumoEval(1)).includes('地和'));
+  g.anyCall = false;
+  g.drawCount[1] = 2;
+  assert.ok(!names(g.tsumoEval(1)).includes('地和'));
+});
+
+test('地和: 実際の進行で、最初のツモ前にポンが入ると消える', () => {
+  const g = new Game({ rng: makeRng(23) });
+  g.startRound();
+  // 親の最初のツモで天和にならない手にしておく
+  g.hands[0] = P('S2 H6 DJ C7 SK');
+  g.hands[1] = P('C7 D7 C2 C3');
+  const pass = () => { while (g.pending.kind === 'claims') for (const s of Object.keys(g.pending.options)) if (g.pending.kind === 'claims' && !g.pending.decisions[s]) g.claim(Number(s), { type: 'pass' }); };
+  const c = g.hands[0].find((x) => x.rank === 7);
+  if (c) {
+    g.discard(0, c.id);
+    if (g.pending.kind === 'claims' && g.pending.options[1]?.pon) {
+      g.claim(1, { type: 'pon', cards: g.pending.options[1].pon[0] });
+      pass();
+      assert.equal(g.anyCall, true);
+    }
+  }
+});
+
+test('ロイヤルストレート 4翻（ジョーカーでも成立）', () => {
+  const ev = evaluateWin(P('S10 HJ DQ CK JK1'), [], NODORA);
+  assert.deepEqual(names(ev), ['ロイヤルストレート']);
+  assert.equal(han(ev), 4);
+  const ev2 = evaluateWin(P('S10 HJ JK2 CK JK1'), [], NODORA);
+  assert.ok(names(ev2).includes('ロイヤルストレート'));
 });
 
 // ---- CPU同士の8局シミュレーション ----
