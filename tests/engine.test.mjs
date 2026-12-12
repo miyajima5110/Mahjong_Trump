@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parseCards, evaluateWin, decompositions, isWinningShape, waitRanks, doraRanksOf, nextRank,
-  countDora, tsumoDeltas, ronDeltas, Game, makeRng, makeDeck, makeCard, START_SCORE,
+  countDora, tsumoDeltas, makeJoker, ronDeltas, Game, makeRng, makeDeck, makeCard, START_SCORE,
 } from '../src/engine.js';
 import { cpuTurn, cpuClaims } from '../src/ai.js';
 
@@ -13,10 +13,11 @@ const ind = (s) => P(s)[0];
 // ドラが乗らない表示牌（テスト用）
 const NODORA = { doraInd: null, uraInd: null };
 
-test('デッキは52枚・重複なし', () => {
+test('デッキは52枚＋ジョーカー2枚＝54枚・重複なし', () => {
   const d = makeDeck();
-  assert.equal(d.length, 52);
-  assert.equal(new Set(d.map((c) => c.id)).size, 52);
+  assert.equal(d.length, 54);
+  assert.equal(new Set(d.map((c) => c.id)).size, 54);
+  assert.equal(d.filter((c) => c.joker).length, 2);
 });
 
 test('役なし（順子＋ペア、マーク不問）は0翻でアガれる', () => {
@@ -223,7 +224,10 @@ test('配牌: 4枚ずつ配って親が1枚引く、山は34枚から', () => {
   g.startRound();
   assert.equal(g.hands[0].length, 5);
   assert.equal(g.hands[1].length, 4);
-  assert.equal(g.wall.length, 33);
+  assert.equal(g.wall.length, 35); // 54-2(表示牌)-16(配牌)=36、親が1枚引いて35
+  assert.ok(!g.doraInd.joker && !g.uraInd.joker, '表示牌はジョーカー以外');
+  const all = [...g.wall, ...g.hands.flat(), g.doraInd, g.uraInd];
+  assert.equal(new Set(all.map((c) => c.id)).size, 54);
   assert.equal(g.pending.kind, 'discard');
 });
 
@@ -380,6 +384,259 @@ test('流局: 山が尽きたら点数移動なし', () => {
   assert.equal(g.pending.kind, 'roundEnd');
   assert.ok(['draw', 'ron', 'tsumo'].includes(g.result.type));
   if (g.result.type === 'draw') { assert.deepEqual(g.scores, [10, 10, 10, 10]); assert.equal(g.wall.length, 0); }
+});
+
+
+// ================= ジョーカー =================
+test('表示牌は毎局ジョーカー以外（200局）', () => {
+  const g = new Game({ rng: makeRng(77) });
+  for (let i = 0; i < 200; i++) { g.startRound(); assert.ok(!g.doraInd.joker && !g.uraInd.joker); assert.ok(g.doraInd.rank >= 1); }
+});
+
+test('ジョーカー: 面子＋雀頭の代わり（雀頭・順子・刻子）', () => {
+  assert.ok(evaluateWin(P('S3 H4 D5 C8 JK1'), [], NODORA)); // 8のペア
+  assert.ok(evaluateWin(P('S3 JK1 D5 C8 S8'), [], NODORA)); // 4の代わり
+  const ev = evaluateWin(P('S8 H8 D8 C2 JK1'), [], NODORA); // 刻子+2のペア → フルハウス+タンヤオ
+  assert.deepEqual(names(ev), ['タンヤオ', 'フルハウス']);
+  assert.equal(evaluateWin(P('S2 H5 D9 CJ JK1'), [], NODORA), null);
+});
+
+test('ジョーカー2枚', () => {
+  const ev = evaluateWin(P('S3 H4 C6 JK1 JK2'), [], NODORA);
+  assert.ok(ev);
+  assert.ok(names(ev).includes('ストレート'), 'ストレート（+タンヤオ）になるよう選ぶ');
+  assert.equal(ev.han, 3);
+  assert.equal(evaluateWin(P('S3 H4 C9 JK1 JK2'), [], NODORA).han, 1); // 3-4-5 + 9のペア(タンヤオ)
+  assert.equal(evaluateWin(P('S2 H6 CJ JK1 JK2'), [], NODORA), null);
+});
+
+test('ジョーカーはストレート・フラッシュ・ロイヤルにもなる（最高翻を選ぶ）', () => {
+  const st = evaluateWin(P('S2 H3 D4 C6 JK1'), [], NODORA);
+  assert.ok(names(st).includes('ストレート'));
+  const sf = evaluateWin(P('H5 H6 H7 H9 JK1'), [], NODORA);
+  assert.deepEqual(names(sf), ['ストレートフラッシュ', 'タンヤオ']);
+  const rsf = evaluateWin(P('S10 SJ SQ JK1 SA'), [], NODORA);
+  assert.deepEqual(names(rsf), ['ロイヤルストレートフラッシュ']);
+  assert.equal(rsf.han, 10);
+  const rsf2 = evaluateWin(P('S10 JK2 SQ JK1 SA'), [], NODORA);
+  assert.equal(rsf2.han, 10);
+  assert.equal(rsf.jokerAs[0].rank, 13);
+  assert.equal(rsf.jokerAs[0].suit, 'S');
+});
+
+test('ファイブカード 10翻（4枚＋ジョーカー / 3枚＋ジョーカー2枚）、フルハウスとは重複しない', () => {
+  const a = evaluateWin(P('S7 H7 D7 C7 JK1'), [], NODORA);
+  assert.deepEqual(names(a), ['タンヤオ', 'ファイブカード']);
+  assert.equal(a.han, 11);
+  const b = evaluateWin(P('SK HK DK JK1 JK2'), [], NODORA);
+  assert.deepEqual(names(b), ['ジュンチャン', 'ファイブカード']);
+  assert.equal(b.han, 12);
+  // 鳴いた刻子 + 同じ数字 + ジョーカー でもファイブカード
+  const m = [{ type: 'set', cards: P('S9 H9 D9') }];
+  const c = evaluateWin(P('C9 JK1'), m, NODORA);
+  assert.ok(names(c).includes('ファイブカード'));
+  const d = evaluateWin(P('JK1 JK2'), m, NODORA);
+  assert.ok(names(d).includes('ファイブカード'));
+});
+
+test('フォーカード＋無関係な1枚は引き続きアガれない', () => {
+  assert.equal(evaluateWin(P('S7 H7 D7 C7 S9'), [], NODORA), null);
+  assert.equal(evaluateWin(P('S7 H7 D7 C7 SK'), [], NODORA), null);
+});
+
+test('ジョーカーはドラにならない（自然なカードだけ数える）', () => {
+  const ev = evaluateWin(P('S5 H5 D5 C6 JK1'), [], { doraInd: ind('H5'), uraInd: ind('H5'), riichi: true });
+  assert.equal(ev.dora, 4); // 5,5,5,6
+  assert.equal(ev.ura, 4);
+  assert.equal(countDora([makeJoker(1)], ind('H5')), 0);
+});
+
+test('ジョーカーがあると待ちが広がる', () => {
+  // 3,4,5 + JK: 3〜5のペア待ち、2/6のストレート、どの数字でもJKと雀頭…
+  const w = waitRanks(P('S3 H4 D5 JK1'));
+  assert.equal(w.length, 13);
+  assert.deepEqual(waitRanks(P('S2 H6 D10 JK1')), []);
+  assert.deepEqual(waitRanks(P('S2 H2 D10 JK1')), [2, 8, 9, 10, 11, 12]);
+});
+
+// ---- ジョーカーと進行 ----
+function giveTurn(g, seat, hand, drawn) {
+  g.hands[seat] = hand; g.drawn = drawn; g.pending = { kind: 'discard', seat, afterCall: false };
+}
+
+test('捨てられたジョーカーでロンできる・ポン/チーはできない', () => {
+  const g = new Game({ rng: makeRng(4) });
+  g.startRound();
+  g.doraInd = ind('C12'); g.uraInd = ind('H12');
+  g.hands[1] = P('S3 H4 D5 C8');
+  g.hands[2] = P('S9 H9 C2 C3');
+  g.hands[3] = P('D9 H10 HK H2');
+  giveTurn(g, 0, P('SA H6 DJ C7 JK1'), P('JK1')[0]);
+  g.discard(0, 'JK1');
+  assert.equal(g.pending.kind, 'claims');
+  assert.ok(g.pending.options[1].ron);
+  assert.equal(g.pending.options[2]?.pon, undefined);
+  assert.equal(g.pending.options[1].chi, undefined);
+});
+
+test('フリテン（ジョーカーあり）: 手にジョーカーがあり待ちの数字を捨てているとロン不可', () => {
+  const g = new Game({ rng: makeRng(5) });
+  g.startRound();
+  g.hands[1] = P('S2 H2 D10 JK1'); // 待ち 2・8・9・10・J・Q
+  g.discards[1] = [{ card: P('C9')[0] }];
+  assert.equal(g.isFuriten(1), true);
+  g.discards[1] = [{ card: P('C7')[0] }];
+  assert.equal(g.isFuriten(1), false);
+  g.discards[1] = [{ card: makeJoker(2) }];
+  assert.equal(g.isFuriten(1), true, 'ジョーカーを捨てていたら聴牌中はフリテン');
+});
+
+test('同巡内フリテン: ロンを見逃したら自分の番までロン不可、次の自分のツモで解除', () => {
+  const g = new Game({ rng: makeRng(6) });
+  g.startRound();
+  g.doraInd = ind('C12'); g.uraInd = ind('H12');
+  g.hands[1] = P('D9 H10 HK H2');
+  g.hands[2] = P('S3 H4 D5 C8'); // 8待ち
+  g.hands[3] = P('SA SJ C4 D2');
+  giveTurn(g, 0, P('S2 H6 DJ C7 D8'), P('D8')[0]);
+  g.discard(0, 'D8');
+  assert.ok(g.pending.options[2].ron);
+  for (const s of Object.keys(g.pending.options)) if (g.pending.kind === 'claims' && !g.pending.decisions[s]) g.claim(Number(s), { type: 'pass' });
+  assert.equal(g.furitenTemp[2], true);
+  assert.equal(g.isFuriten(2), true);
+  // 席1が H8 を捨てても席2はロンできない
+  giveTurn(g, 1, [...P('D9 H10 HK H2'), P('H8')[0]], P('H8')[0]);
+  g.discard(1, 'H8');
+  assert.ok(!(g.pending.options?.[2]?.ron));
+  // 席2の番（ツモ）で解除
+  if (g.pending.kind === 'claims') for (const s of Object.keys(g.pending.options)) if (g.pending.kind === 'claims' && !g.pending.decisions[s]) g.claim(Number(s), { type: 'pass' });
+  assert.equal(g.pending.seat, 2);
+  assert.equal(g.furitenTemp[2], false);
+});
+
+// ================= 状況役 =================
+function passAll(g) {
+  while (g.pending.kind === 'claims') for (const s of Object.keys(g.pending.options)) if (g.pending.kind === 'claims' && !g.pending.decisions[s]) g.claim(Number(s), { type: 'pass' });
+}
+// 全員の手をアガれない・鳴けない手に固定
+function quietHands(g) {
+  g.hands[1] = P('S2 H6 D10 CK'); g.hands[2] = P('C2 D4 C6 C10'); g.hands[3] = P('D9 H10 HQ H2');
+}
+
+test('ダブルリーチ +1翻（第一打でリーチ、それまでに鳴きなし）＋一発 +1翻', () => {
+  const g = new Game({ rng: makeRng(8) });
+  g.startRound();
+  g.doraInd = ind('C12'); g.uraInd = ind('H12');
+  quietHands(g);
+  giveTurn(g, 0, P('S3 H4 D5 C8 SJ'), P('SJ')[0]);
+  g.firstDiscardDone = [false, false, false, false];
+  g.discard(0, 'S11', { riichi: true });
+  assert.equal(g.doubleRiichi[0], true);
+  assert.equal(g.ippatsu[0], true);
+  passAll(g);
+  // 席1 が S8 を捨てる → 席0 ロン（ダブルリーチ+一発+タンヤオ）
+  giveTurn(g, 1, [...P('S2 H6 D10 CK'), P('S8')[0]], P('S8')[0]);
+  g.discard(1, 'S8');
+  assert.ok(g.pending.options[0].ron);
+  const ev = g.pending.options[0].ron;
+  assert.ok(names(ev).includes('ダブルリーチ'));
+  assert.ok(names(ev).includes('一発'));
+  assert.equal(ev.han, 1 + 1 + 1);
+});
+
+test('ダブルリーチは先に鳴きがあると不成立', () => {
+  const g = new Game({ rng: makeRng(9) });
+  g.startRound();
+  quietHands(g);
+  g.anyCall = true;
+  g.firstDiscardDone = [false, false, false, false];
+  giveTurn(g, 0, P('S3 H4 D5 C8 SJ'), P('SJ')[0]);
+  g.discard(0, 'S11', { riichi: true });
+  assert.equal(g.doubleRiichi[0], false);
+});
+
+test('ダブルリーチは第一打以外では不成立', () => {
+  const g = new Game({ rng: makeRng(10) });
+  g.startRound();
+  quietHands(g);
+  g.firstDiscardDone[0] = true;
+  giveTurn(g, 0, P('S3 H4 D5 C8 SJ'), P('SJ')[0]);
+  g.discard(0, 'S11', { riichi: true });
+  assert.equal(g.doubleRiichi[0], false);
+  assert.equal(g.ippatsu[0], true);
+});
+
+test('一発: 鳴きが入ると消える', () => {
+  const g = new Game({ rng: makeRng(11) });
+  g.startRound();
+  g.doraInd = ind('C12'); g.uraInd = ind('H12');
+  quietHands(g);
+  g.hands[2] = P('C7 D7 C6 CK');
+  giveTurn(g, 0, P('S3 H4 D5 C8 H7'), P('H7')[0]);
+  g.firstDiscardDone[0] = true;
+  g.discard(0, 'H7', { riichi: true });
+  assert.ok(g.pending.options[2].pon);
+  g.claim(2, { type: 'pon', cards: g.pending.options[2].pon[0] });
+  passAll(g);
+  assert.equal(g.ippatsu[0], false);
+});
+
+test('一発: 1巡すぎる（自分の次の打牌）と消える', () => {
+  const g = new Game({ rng: makeRng(12) });
+  g.startRound();
+  quietHands(g);
+  g.firstDiscardDone[0] = true;
+  giveTurn(g, 0, P('S3 H4 D5 C8 SJ'), P('SJ')[0]);
+  g.discard(0, 'S11', { riichi: true });
+  assert.equal(g.ippatsu[0], true);
+  giveTurn(g, 0, [...P('S3 H4 D5 C8'), P('HQ')[0]], P('HQ')[0]);
+  g.discard(0, 'H12');
+  assert.equal(g.ippatsu[0], false);
+});
+
+test('一発ツモ（リーチ後の最初のツモ）', () => {
+  const g = new Game({ rng: makeRng(13) });
+  g.startRound();
+  g.doraInd = ind('C12'); g.uraInd = ind('H12');
+  quietHands(g);
+  g.firstDiscardDone[0] = true;
+  giveTurn(g, 0, P('S3 H4 D5 C8 SJ'), P('SJ')[0]);
+  g.discard(0, 'S11', { riichi: true });
+  passAll(g);
+  giveTurn(g, 0, [...P('S3 H4 D5 C8'), P('H8')[0]], P('H8')[0]);
+  const ev = g.tsumoEval(0);
+  assert.ok(names(ev).includes('一発'));
+  assert.ok(!names(ev).includes('ダブルリーチ'));
+});
+
+test('海底摸月: 最後の1枚でツモ +1翻', () => {
+  const g = new Game({ rng: makeRng(14) });
+  g.startRound();
+  g.doraInd = ind('C12'); g.uraInd = ind('H12');
+  g.wall = [];
+  giveTurn(g, 0, P('S3 H4 D5 C8 S8'), P('S8')[0]);
+  const ev = g.tsumoEval(0);
+  assert.deepEqual(names(ev), ['タンヤオ', '海底摸月']);
+  assert.equal(ev.han, 2);
+  g.wall = [P('D2')[0]];
+  assert.ok(!names(g.tsumoEval(0)).includes('海底摸月'));
+});
+
+test('河底撈魚: 最後のツモの後の捨て札でロン +1翻', () => {
+  const g = new Game({ rng: makeRng(15) });
+  g.startRound();
+  g.doraInd = ind('C12'); g.uraInd = ind('H12');
+  quietHands(g);
+  g.hands[1] = P('S3 H4 D5 C8');
+  g.wall = [];
+  giveTurn(g, 0, P('S2 H6 DJ C7 D8'), P('D8')[0]);
+  g.discard(0, 'D8');
+  const ev = g.pending.options[1].ron;
+  assert.ok(names(ev).includes('河底撈魚'));
+  g.claim(1, { type: 'ron' });
+  passAll(g);
+  assert.equal(g.result.type, 'ron');
+  assert.ok(names(g.result.eval).includes('河底撈魚'));
 });
 
 // ---- CPU同士の8局シミュレーション ----

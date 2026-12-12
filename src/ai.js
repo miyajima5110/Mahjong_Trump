@@ -1,5 +1,5 @@
 // Mahjong_Trump — CPU AI
-import { evaluateWin, waitRanks, makeCard, SUITS, countDora, isRunRanks } from './engine.js';
+import { evaluateWin, waitRanks, makeCard, makeJoker, SUITS, countDora, JOKER_COUNT } from './engine.js';
 
 /** seat から見えていない各数字の残り枚数と、見えているカードid */
 export function unseen(game, seat) {
@@ -11,7 +11,9 @@ export function unseen(game, seat) {
   add(game.doraInd);
   const cnt = new Array(14).fill(0);
   for (let r = 1; r <= 13; r++) for (const s of SUITS) if (!seenIds.has(s + r)) cnt[r]++;
-  return { cnt, seenIds, total: cnt.reduce((a, b) => a + b, 0) };
+  let jokers = 0;
+  for (let i = 1; i <= JOKER_COUNT; i++) if (!seenIds.has('JK' + i)) jokers++;
+  return { cnt, seenIds, jokers, total: cnt.reduce((a, b) => a + b, 0) + jokers };
 }
 
 function repCard(r, seenIds, preferSuit) {
@@ -20,8 +22,15 @@ function repCard(r, seenIds, preferSuit) {
   return makeCard('S', r);
 }
 
-/** 聴牌形（4枚相当）の価値: Σ 残り枚数 × (1 + 期待翻) */
-export function tenpaiValue(game, seat, hand, melds, un, assumeRiichi = false) {
+/** 聴牌形（4枚相当）の価値: Σ 残り枚数 × (1 + 期待翻)。ジョーカーを引いてもアガれる */
+export function tenpaiValue(game, seat, hand, melds, un, assumeRiichi = false, memo) {
+  const key = memo ? hand.map((c) => c.id).sort().join(',') + '|' + melds.length : null;
+  if (memo && memo.has(key)) return memo.get(key);
+  const res = tenpaiValueRaw(game, seat, hand, melds, un, assumeRiichi);
+  if (memo) memo.set(key, res);
+  return res;
+}
+function tenpaiValueRaw(game, seat, hand, melds, un, assumeRiichi) {
   const waits = waitRanks(hand, melds);
   if (!waits.length) return { tenpai: false, outs: 0, value: 0, waits, avgHan: 0 };
   const ctx = { ...game.ctxFor(seat), riichi: assumeRiichi || game.riichi[seat] };
@@ -34,30 +43,40 @@ export function tenpaiValue(game, seat, hand, melds, un, assumeRiichi = false) {
     const han = ev ? ev.han : 0;
     outs += c; value += c * (1 + han); hanSum += c * han;
   }
+  if (un.jokers) {
+    let jk = null;
+    for (let i = 1; i <= JOKER_COUNT; i++) if (!un.seenIds.has('JK' + i)) { jk = makeJoker(i); break; }
+    const ev = evaluateWin([...hand, jk], melds, { ...ctx, uraInd: null });
+    const han = ev ? ev.han : 0;
+    outs += un.jokers; value += un.jokers * (1 + han); hanSum += un.jokers * han;
+  }
   return { tenpai: true, outs, value, waits, avgHan: outs ? hanSum / outs : 0 };
 }
 
 /** 門前4枚の価値（聴牌なら即値、そうでなければ1手先読み） */
-function handValue(game, seat, hand4, un) {
-  const t = tenpaiValue(game, seat, hand4, [], un);
+function handValue(game, seat, hand4, un, memo) {
+  const t = tenpaiValue(game, seat, hand4, [], un, false, memo);
   if (t.tenpai) return 4 + t.value;
   let exp = 0;
-  for (let r = 1; r <= 13; r++) {
-    const c = un.cnt[r];
-    if (!c) continue;
-    const h5 = [...hand4, repCard(r, un.seenIds)];
+  const draws = [];
+  for (let r = 1; r <= 13; r++) if (un.cnt[r]) draws.push([un.cnt[r], repCard(r, un.seenIds)]);
+  if (un.jokers) draws.push([un.jokers, makeJoker(9)]);
+  for (const [c, card] of draws) {
+    const h5 = [...hand4, card];
     let best = 0;
     for (let i = 0; i < 5; i++) {
-      const v = tenpaiValue(game, seat, h5.filter((_, k) => k !== i), [], un).value;
+      const v = tenpaiValue(game, seat, h5.filter((_, k) => k !== i), [], un, false, memo).value;
       if (v > best) best = v;
     }
     exp += c * best;
   }
   const dora = countDora(hand4, game.doraInd);
-  return (exp / Math.max(1, un.total)) * 0.6 + dora * 0.15;
+  const jokers = hand4.filter((c) => c.joker).length;
+  return (exp / Math.max(1, un.total)) * 0.6 + dora * 0.15 + jokers * 1.5;
 }
 
 function danger(game, seat, card) {
+  if (card.joker) return 0; // ジョーカーは危険度ではなく価値で判断（下で大きく減点）
   let d = 0;
   for (let s = 0; s < 4; s++) {
     if (s === seat || !game.riichi[s]) continue;
@@ -77,12 +96,17 @@ export function chooseDiscard(game, seat) {
   const riichiOpts = new Set(game.riichiOptions(seat));
   const someoneRiichi = game.riichi.some((r, s) => r && s !== seat);
   let best = null;
+  const memo = new Map();
   for (const id of opts) {
     const card = hand.find((c) => c.id === id);
     const rest = hand.filter((c) => c.id !== id);
     let v;
-    if (melds.length) v = 4 + tenpaiValue(game, seat, rest, melds, un).value;
-    else v = handValue(game, seat, rest, un);
+    if (melds.length) v = 4 + tenpaiValue(game, seat, rest, melds, un, false, memo).value;
+    else v = handValue(game, seat, rest, un, memo);
+    if (card.joker) v -= 40; // ジョーカーはほぼ手放さない
+    // 自分で捨てた牌が待ちになるとフリテン
+    const w = waitRanks(rest, melds);
+    if (w.length && (card.joker || game.discards[seat].some((d) => d.card.joker) || w.includes(card.rank) || game.discards[seat].some((d) => w.includes(d.card.rank)))) v *= 0.6;
     const dg = danger(game, seat, card);
     if (dg) v -= dg * (v > 8 ? 3 : 10);
     v += game.rng() * 0.01;

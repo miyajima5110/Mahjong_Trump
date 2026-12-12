@@ -124,3 +124,12 @@ table.scores td.num{text-align:right;font-weight:800}
 .plus{color:#7CFC9A}.minus{color:var(--danger)}
 .rank1{color:var(--gold);font-size:18px}
 .res-yaku div span{display:inline-flex;align-items:center;gap:6px}
+.card.joker{background:linear-gradient(160deg,#3b1466 0%,#6d28d9 55%,#3b1466 100%);color:#ffd84d;border:2px solid #ffd84d}
+.card.joker .rk{font-size:11px;letter-spacing:.02em;left:0;right:0;text-align:center;top:5px}
+.card.joker .st{font-size:30px}
+.card.joker.md .rk{font-size:8px;top:3px}
+.card.joker.md .st{font-size:20px}
+.card.joker.sm .rk{font-size:0}
+.card.joker.sm .rk::before{content:"JK";font-size:9px}
+.card.joker.sm .st{font-size:11px;margin-top:10px}
+.joker-as{color:#d9b8ff;font-size:13px!important}

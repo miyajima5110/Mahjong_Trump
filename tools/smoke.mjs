@@ -22,7 +22,7 @@ await page.screenshot({ path: OUT + '/01_start.png' });
 await page.tap('#btnRules');
 await page.waitForSelector('#yakuModal:not(.hidden)');
 const yakuText = await page.textContent('#yakuBody');
-for (const k of ['ロイヤルストレートフラッシュ', 'ジュンチャン', 'チャンタ', 'フルハウス', 'ドラ', '×1.5']) if (!yakuText.includes(k)) errors.push('yaku text missing ' + k);
+for (const k of ['ロイヤルストレートフラッシュ', 'ジュンチャン', 'チャンタ', 'フルハウス', 'ドラ', '×1.5', 'ファイブカード', 'ダブルリーチ', '一発', '海底摸月', '河底撈魚', 'ジョーカー', '同巡内フリテン']) if (!yakuText.includes(k)) errors.push('yaku text missing ' + k);
 await page.screenshot({ path: OUT + '/02_yaku.png' });
 await page.tap('#yakuModal .sheet-foot [data-close]');
 await page.tap('#btnStart');
@@ -60,6 +60,15 @@ while (Date.now() - t0 < 120000) {
 const g = await page.evaluate(() => ({ scores: window.__mt.game.scores, round: window.__mt.game.round }));
 if (g.scores.reduce((a, b) => a + b, 0) !== 40) errors.push('score sum != 40');
 if (!shot3) await page.screenshot({ path: OUT + '/03_game.png' });
-console.log(JSON.stringify({ myTurns, roundsFinished: rounds, scores: g.scores, errors }, null, 1));
+// ジョーカーの見た目確認（表示用に手札の1枚をジョーカーへ差し替えて描画）
+if (!(await page.isHidden('#resultModal'))) await page.tap('#btnNext');
+await page.evaluate(() => { const g = window.__mt.game; if (g.hands && g.hands[0].length) { g.hands[0][0] = { id: 'JK9', suit: 'JK', rank: 0, joker: true }; } });
+await page.waitForTimeout(300);
+await page.evaluate(() => window.__mt.setSpeed(100000));
+await page.locator('#yakuModal').evaluate((m) => m.classList.add('hidden'));
+await page.waitForTimeout(200);
+const jokerShown = await page.locator('#hand .card.joker').count();
+await page.screenshot({ path: OUT + '/05_joker.png' });
+console.log(JSON.stringify({ jokerShown, myTurns, roundsFinished: rounds, scores: g.scores, errors }, null, 1));
 await browser.close();
 process.exit(errors.length ? 1 : 0);

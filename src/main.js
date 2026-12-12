@@ -32,6 +32,13 @@ function isDoraRank(r) {
 }
 
 function cardEl(c, size = '', { dora = true } = {}) {
+  if (c.joker) {
+    const j = el('div', 'card joker' + (size ? ' ' + size : ''));
+    j.innerHTML = '<span class="rk">JOKER</span><span class="st">🃏</span>';
+    j.dataset.id = c.id;
+    j.setAttribute('aria-label', 'ジョーカー');
+    return j;
+  }
   const red = c.suit === 'H' || c.suit === 'D';
   const e = el('div', 'card' + (size ? ' ' + size : '') + (red ? ' red' : '') + (dora && isDoraRank(c.rank) ? ' dora' : ''));
   e.innerHTML = '<span class="rk">' + RANK_LABEL[c.rank] + '</span><span class="st">' + SUIT_SYMBOL[c.suit] + '</span>';
@@ -54,6 +61,11 @@ const YAKU_DOC = [
   ['ロイヤルストレート', '4翻', '10-J-Q-K-A のストレート。ストレートとは重複しない。門前のみ。', 'S10 HJ DQ CK SA'],
   ['ストレートフラッシュ', '6翻', '5枚同じマークのストレート。ストレート・フラッシュとは重複しない。門前のみ。', 'H5 H6 H7 H8 H9'],
   ['ロイヤルストレートフラッシュ', '10翻', '同じマークの 10-J-Q-K-A。下の役とは重複しない。門前のみ。', 'S10 SJ SQ SK SA'],
+  ['ファイブカード', '10翻', '同じ数字5枚（ジョーカーを使う）。フルハウスとは重複せず、フラッシュとも複合しない。タンヤオ・チャンタ・ジュンチャン・ドラは重ねて数える。鳴いた刻子＋同じ数字＋ジョーカーでも成立。', 'S7 H7 D7 C7 JK1'],
+  ['ダブルリーチ', '+1翻', '自分の最初の捨て札でリーチ（それまでに誰もポン・チーしていないこと）。', ''],
+  ['一発', '+1翻', 'リーチしてから1巡以内（自分の次の打牌まで）にアガる。間にポン・チーが入ると消える。', ''],
+  ['海底摸月（ハイテイ）', '+1翻', '山の最後の1枚でツモアガリ。', ''],
+  ['河底撈魚（ホウテイ）', '+1翻', '最後のツモの後の捨て札でロンアガリ。', ''],
 ];
 function buildRules() {
   const b = $('#yakuBody');
@@ -61,9 +73,9 @@ function buildRules() {
   const r = el('div', 'rules');
   r.innerHTML =
     '<h3>基本</h3><ul>' +
-    '<li>4人対戦（あなた＋CPU3人）。ジョーカーなしの52枚。全8局で、親は1局ごとに交代（全員2回ずつ）。</li>' +
+    '<li>4人対戦（あなた＋CPU3人）。52枚＋ジョーカー2枚の54枚。全8局で、親は1局ごとに交代（全員2回ずつ）。</li>' +
     '<li>最初に4枚ずつ配られ、自分の番に山から1枚引いて1枚捨てる。5枚でアガリ形になればアガリ。</li>' +
-    '<li>山（34枚）が無くなったら流局（点数移動なし）。</li>' +
+    '<li>山（36枚）が無くなったら流局（点数移動なし）。</li>' +
     '<li>全員10翻からスタート。翻はマイナスにもなる。</li></ul>' +
     '<h3>アガリ形</h3><ul>' +
     '<li><b>面子＋雀頭</b>：順子（A-2-3 〜 Q-K-A、マーク不問。K-A-2 の回り込みは不可）か刻子（同じ数字3枚）＋ペア。</li>' +
@@ -82,20 +94,25 @@ function buildRules() {
     '<li><b>チー</b>：上家（ひとつ前の人）の捨て札で順子を作れるときに鳴ける。</li>' +
     '<li>鳴いたら3枚を晒して1枚捨てる。残り1枚の単騎待ち。鳴いた後はリーチ不可。ロンは鳴きより優先。</li>' +
     '<li><b>リーチ</b>：門前で聴牌になる捨て牌を選ぶと宣言できる（0翻・点棒なし）。以後は手が固定され、引いたカードを捨てる。</li>' +
-    '<li><b>フリテン</b>：自分の待ちを自分で捨てている、またはロンを見逃した後はロンできない（ツモは可）。</li></ul>' +
+    '<li><b>フリテン</b>（ロンできない。ツモは可）：<br>①自分の待ちの数字を自分で捨てている（ジョーカーを捨てていたら聴牌中は常にフリテン）<br>②ロンを見逃したら、次の自分のツモまでロン不可（同巡内フリテン）<br>③リーチ中にロンを見逃したら、その局はずっとロン不可</li></ul>' +
+    '<h3>ジョーカー（2枚）</h3><ul>' +
+    '<li>どの数字・どのマークの代わりにもなる。いちばん翻が高くなるように自動で当てはめる。</li>' +
+    '<li><b>ジョーカー自体はドラにならない</b>（ドラは本物のカードだけ数える）。表示牌にジョーカーは出ない。</li>' +
+    '<li>捨てられたジョーカーでもロンできる（聴牌ならどの待ちにもなる）。ポン・チーには使えない。</li>' +
+    '<li>フォーカード（4枚＋関係ない1枚）は相変わらずアガリにならない。4枚＋ジョーカーならファイブカード。</li></ul>' +
     '<h3>役一覧</h3>';
   for (const [name, h, desc, ex] of YAKU_DOC) {
     const it = el('div', 'yaku-item');
     it.innerHTML = '<div class="yh"><span>' + name + '</span><span class="h">' + h + '</span></div><div class="yd">' + desc + '</div>';
     const [cards, note] = ex.split('|');
     const exEl = el('div', 'ex');
-    for (const c of parseCards(cards)) exEl.appendChild(cardEl(c, 'md', { dora: false }));
+    if (cards) for (const c of parseCards(cards)) exEl.appendChild(cardEl(c, 'md', { dora: false }));
     if (note) exEl.appendChild(el('span', 'yd', '　' + note));
     it.appendChild(exEl);
     r.appendChild(it);
   }
   const d = el('div', 'yaku-item');
-  d.innerHTML = '<div class="yh"><span>表ドラ / 裏ドラ</span><span class="h">1枚+1翻</span></div><div class="yd">例：表示牌が♥5なら、5と6がドラ。表示牌がKならKとA。表と裏が同じ数字なら両方数える。</div>';
+  d.innerHTML = '<div class="yh"><span>表ドラ / 裏ドラ</span><span class="h">1枚+1翻</span></div><div class="yd">例：表示牌が♥5なら、5と6がドラ。表示牌がKならKとA。表と裏が同じ数字なら両方数える。<b>ジョーカーはドラにならない。</b></div>';
   r.appendChild(d);
   b.appendChild(r);
 }
@@ -362,7 +379,8 @@ function showResult() {
     }
     b.appendChild(cards);
     const y = el('div', 'res-yaku');
-    for (const yk of ev.yaku) y.appendChild(el('div', '', '<span>' + yk.name + '</span><span>' + yk.han + '翻</span>'));
+    for (const yk of ev.yaku) y.appendChild(el('div', '', '<span>' + yk.name + '</span><span>' + (yk.han > 0 && ['doubleRiichi', 'ippatsu', 'haitei', 'houtei'].includes(yk.key) ? '+' : '') + yk.han + '翻</span>'));
+    for (const ja of ev.jokerAs || []) y.appendChild(el('div', 'joker-as', '<span>🃏 ジョーカー → ' + SUIT_SYMBOL[ja.suit] + RANK_LABEL[ja.rank] + ' として</span><span></span>'));
     const indRow = (label, ind, n) => {
       const d = el('div', '');
       const left = el('span', '', label + ' ');
