@@ -1,5 +1,5 @@
 // Mahjong_Trump — CPU AI
-import { evaluateWin, waitRanks, makeCard, makeJoker, SUITS, countDora, JOKER_COUNT } from './engine.js';
+import { isTenpai, evaluateWin, waitRanks, makeCard, makeJoker, SUITS, countDora, JOKER_COUNT } from './engine.js';
 
 /** seat から見えていない各数字の残り枚数と、見えているカードid */
 export function unseen(game, seat) {
@@ -106,11 +106,24 @@ export function chooseDiscard(game, seat) {
   const someoneRiichi = game.riichi.some((r, s) => r && s !== seat);
   let best = null;
   const memo = new Map();
+  // 鳴いた後は、役つきで待てる（待ちが残っている）捨て方があるなら、それ以外は選ばない
+  let liveIds = null;
+  if (melds.length && hand.length === 2) {
+    liveIds = new Set(opts.filter((id) => {
+      const rest = hand.filter((c) => c.id !== id);
+      const info = openWaitInfo(game, seat, rest[0], melds, un);
+      return info.anyYaku && info.liveOuts > 0;
+    }));
+  }
   for (const id of opts) {
+    if (liveIds && liveIds.size && !liveIds.has(id)) continue;
     const card = hand.find((c) => c.id === id);
     const rest = hand.filter((c) => c.id !== id);
     let v;
-    if (melds.length) v = 4 + tenpaiValue(game, seat, rest, melds, un, false, memo).value;
+    if (melds.length) {
+      const info = openWaitInfo(game, seat, rest[0], melds, un);
+      v = info.anyYaku && info.liveOuts > 0 ? 4 + info.liveOuts * (1 + info.avgHan) : (isTenpai(rest, melds) ? 0.5 : 0);
+    }
     else v = handValue(game, seat, rest, un, memo);
     if (card.joker) v -= 40; // ジョーカーはほぼ手放さない
     // 自分で捨てた牌が待ちになるとフリテン
@@ -141,6 +154,28 @@ export function wantWin(game, seat, ev) {
 
 export function decideTsumo(game, seat) { return wantWin(game, seat, game.tsumoEval(seat)); }
 
+const SITUATIONAL = ['haitei', 'houtei', 'tenhou', 'chiihou', 'ippatsu', 'doubleRiichi'];
+
+/**
+ * 鳴いた後の手（手の内1枚＋鳴き3枚）について、役つきで待てる枚数を数える。
+ * 海底・河底・天和・地和などの状況役には頼らない。門前ツモは鳴いているので付かない。
+ */
+export function openWaitInfo(game, seat, keep, melds, un) {
+  const cands = [];
+  for (const s of SUITS) for (let r = 1; r <= 13; r++) cands.push(makeCard(s, r));
+  for (let i = 1; i <= JOKER_COUNT; i++) cands.push(makeJoker(i));
+  let liveOuts = 0, anyYaku = false, hanSum = 0;
+  for (const c of cands) {
+    const ev = evaluateWin([keep, c], melds, { doraInd: game.doraInd, uraInd: null, riichi: false, winCard: c, tsumo: false, enforceYaku: true });
+    if (!ev) continue;
+    if (!ev.yaku.some((y) => y.han > 0 && !SITUATIONAL.includes(y.key))) continue;
+    anyYaku = true;
+    if (un.seenIds.has(c.id)) continue;
+    liveOuts++; hanSum += ev.han;
+  }
+  return { anyYaku, liveOuts, avgHan: liveOuts ? hanSum / liveOuts : 0 };
+}
+
 /** 鳴き・ロンの判断 */
 export function decideClaim(game, seat, opt) {
   if (opt.ron && wantWin(game, seat, opt.ron)) return { type: 'ron' };
@@ -148,7 +183,6 @@ export function decideClaim(game, seat, opt) {
   const un = unseen(game, seat);
   const hand = game.hands[seat];
   const card = game.pending.card;
-  // 今の門前手の価値
   const cur = tenpaiValue(game, seat, hand, [], un);
   const curV = cur.tenpai ? 4 + cur.value : handValue(game, seat, hand, un);
   let best = null;
@@ -157,16 +191,18 @@ export function decideClaim(game, seat, opt) {
     const meldCards = [...hand.filter((c) => ids.includes(c.id)), card];
     const melds = [{ type, cards: meldCards }];
     for (const keep of rest) {
-      const t = tenpaiValue(game, seat, [keep], melds, un);
-      if (!t.outs) continue;
-      if (t.avgHan < 1) continue;
-      const v = 4 + t.value;
+      // 鳴いた直後に1枚捨てて keep を残した場合に、役つきで待てて、かつ待ちが残っていること
+      const info = openWaitInfo(game, seat, keep, melds, un);
+      if (!info.anyYaku || info.liveOuts <= 0) continue; // アガれない状態が確定 → 鳴かない
+      const v = 4 + info.liveOuts * (1 + info.avgHan);
       if (!best || v > best.v) best = { v, type, ids };
     }
   };
   for (const ids of opt.pon || []) tryCall('set', ids);
   for (const ids of opt.chi || []) tryCall('run', ids);
-  if (best && best.v > curV * 1.1 && !(cur.tenpai && cur.outs >= 4 && cur.avgHan >= best.v / 8)) {
+  // 門前でまだ聴牌していないなら、鳴いてすぐ役つき聴牌になれるときは積極的に鳴く
+  const ratio = cur.tenpai ? 1.1 : 0.8;
+  if (best && best.v > curV * ratio && !(cur.tenpai && cur.outs >= 4 && cur.avgHan >= best.v / 8)) {
     return { type: best.type === 'set' ? 'pon' : 'chi', cards: best.ids };
   }
   return { type: 'pass' };

@@ -4,7 +4,7 @@ import {
   parseCards, evaluateWin, decompositions, isWinningShape, waitRanks, doraRanksOf, nextRank,
   countDora, tsumoDeltas, makeJoker, ronDeltas, Game, makeRng, makeDeck, makeCard, START_SCORE,
 } from '../src/engine.js';
-import { cpuTurn, cpuClaims } from '../src/ai.js';
+import { cpuTurn, cpuClaims, decideClaim, chooseDiscard } from '../src/ai.js';
 
 const P = parseCards;
 const names = (ev) => ev.yaku.map((y) => y.name).sort();
@@ -1103,4 +1103,68 @@ test('CPU同士の8局シミュレーション 30試合: 例外なし・合計40
   }
   console.log('sim stats', JSON.stringify(stat));
   assert.ok(stat.ron + stat.tsumo > 0);
+});
+
+// ---- t298u: 門前ツモは鳴くと消滅 / CPUはアガれない状態が確定するなら鳴かない ----
+
+test('門前ツモ: 門前のツモなら役になるが、鳴いた手では消滅する（ドラだけでも不可）', () => {
+  const closed = evaluateWin(P('C9 S9 SA H2 D3'), [], { winCard: P('S9')[0], tsumo: true, enforceYaku: true });
+  assert.ok(names(closed).includes('門前ツモ'));
+  const meldChi = [{ type: 'run', cards: P('SA H2 D3') }];
+  for (const m of [meldChi]) {
+    assert.equal(evaluateWin(P('C9 S9'), m, { winCard: P('S9')[0], tsumo: true, enforceYaku: true }), null);
+    // ドラが乗っていても役にはならない
+    assert.equal(evaluateWin(P('C9 S9'), m, { winCard: P('S9')[0], tsumo: true, enforceYaku: true, doraInd: P('C8')[0] }), null);
+    // ロンでも同様
+    assert.equal(evaluateWin(P('C9 S9'), m, { winCard: P('S9')[0], tsumo: false, enforceYaku: true }), null);
+  }
+});
+
+function claimSetup(h1, draw, extra = {}) {
+  const g = new Game({ rng: makeRng(1) });
+  g.startRound(deckFor({
+    dora: P(extra.dora || 'CK')[0], ura: P('H9')[0],
+    hands: [P('SK HQ CA DA'), P(h1), P('HA H8 D6 C11'), P('DQ D8 C6 H11')],
+    wall: [P(draw)[0], ...P((extra.wall || []).join(' '))],
+  }));
+  g.discard(0, P(draw)[0].id);
+  assert.equal(g.pending.kind, 'claims');
+  return g;
+}
+function finishCall(g, seat, d) {
+  g.claim(seat, d);
+  for (const s of [0, 1, 2, 3]) if (g.pending.kind === 'claims' && g.pending.options[s] && !g.pending.decisions[s]) g.claim(s, { type: 'pass' });
+}
+
+test('CPU: 鳴いた後に役のある待ちが残らないチーはしない（9-10-J に 5・7 / 2-3-4 に A・K）', () => {
+  for (const [h1, draw] of [['S9 C10 C5 D7', 'DJ'], ['S2 C3 SA HK', 'D4']]) {
+    const g = claimSetup(h1, draw);
+    assert.ok(g.pending.options[1] && g.pending.options[1].chi, h1);
+    assert.equal(decideClaim(g, 1, g.pending.options[1]).type, 'pass', h1);
+  }
+});
+
+test('CPU: フルハウスのポン、2-3-4 チーで 5 を残してタンヤオ待ちになるなら鳴き、役のない方を捨てる', () => {
+  const gp = claimSetup('S7 H7 D7 C12', 'C7');
+  const dp = decideClaim(gp, 1, gp.pending.options[1]);
+  assert.equal(dp.type, 'pon');
+  finishCall(gp, 1, dp);
+  assert.equal(gp.pending.afterCall, true);
+  assert.equal(chooseDiscard(gp, 1).cardId, 'C12');
+
+  const gc = claimSetup('S2 H3 C5 DK', 'D4');
+  const dc = decideClaim(gc, 1, gc.pending.options[1]);
+  assert.equal(dc.type, 'chi');
+  finishCall(gc, 1, dc);
+  assert.deepEqual(gc.hands[1].map((c) => c.id).sort(), ['C5', 'D13']);
+  assert.equal(chooseDiscard(gc, 1).cardId, 'D13');
+});
+
+test('CPU: 役つきの待ちがあっても、その待ちが全部見えている（残り0枚）なら鳴かない', () => {
+  // 7 をポンすると D7 単騎（フルハウス）。残りの 7 は D7 自身で、ジョーカー2枚も見えていれば待ちは0枚
+  const live = claimSetup('S7 H7 D7 C12', 'C7');
+  assert.equal(decideClaim(live, 1, live.pending.options[1]).type, 'pon');
+  const dead = claimSetup('S7 H7 D7 C12', 'C7', { dora: 'JK1' });
+  dead.discards[2].push({ card: P('JK2')[0], riichi: false });
+  assert.equal(decideClaim(dead, 1, dead.pending.options[1]).type, 'pass');
 });
