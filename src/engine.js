@@ -24,6 +24,9 @@ export const YAKU = {
   IPPATSU: { key: 'ippatsu', name: '一発', han: 1 },
   HAITEI: { key: 'haitei', name: '海底摸月', han: 1 },
   HOUTEI: { key: 'houtei', name: '河底撈魚', han: 1 },
+  PINFU: { key: 'pinfu', name: '平和', han: 0 },
+  RIICHI: { key: 'riichi', name: 'リーチ', han: 0 },
+  MENZEN_TSUMO: { key: 'menzenTsumo', name: '門前ツモ', han: 0 },
   TENHOU: { key: 'tenhou', name: '天和', han: 2 },
   CHIIHOU: { key: 'chiihou', name: '地和', han: 2 },
 };
@@ -121,14 +124,25 @@ export function decompositions(hand, melds = []) {
   if (hand.length !== 5) return out;
   const ranks = hand.map((c) => c.rank);
   if (isStraightRanks(ranks)) out.push({ shape: 'B', cards: [...hand] });
+  const idx = [];
   for (let i = 0; i < 5; i++) for (let j = i + 1; j < 5; j++) {
     if (hand[i].rank !== hand[j].rank) continue;
-    const rest = hand.filter((_, k) => k !== i && k !== j);
+    const restIdx = [0, 1, 2, 3, 4].filter((k) => k !== i && k !== j);
+    const rest = restIdx.map((k) => hand[k]);
     const rr = rest.map((c) => c.rank);
     let type = null;
     if (isSetRanks(rr)) type = 'set';
     else if (isRunRanks(rr)) type = 'run';
-    if (type) out.push({ shape: 'A', meld: { type, cards: rest, open: false }, pair: [hand[i], hand[j]] });
+    if (type) idx.push({ i, j, restIdx, type, pairRank: hand[i].rank });
+  }
+  // 同じ数字のペアが複数あるときは1通りにまとめる（ただしアガリ牌がペアになる分け方は残す）
+  const seen = new Set();
+  for (const d of idx) {
+    const winInPair = !!hand[d.i].winCard || !!hand[d.j].winCard;
+    const key = d.type + ':' + d.pairRank + ':' + (winInPair ? 'w' : '');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ shape: 'A', meld: { type: d.type, cards: d.restIdx.map((k) => hand[k]), idx: d.restIdx, open: false }, pair: [hand[d.i], hand[d.j]] });
   }
   return out;
 }
@@ -209,6 +223,40 @@ export function jokerAssignments(hand, melds = []) {
   return out;
 }
 
+
+/** 順子の位置（0..9: 0=A23 … 8=9-10-J, 9=10-J-Q）と QKA は 10、JOKER扱いなし */
+function runPositions(ranks) {
+  const s = [...ranks].sort((a, b) => a - b);
+  const out = [];
+  if (s[0] === 1 && s[1] === 12 && s[2] === 13) out.push(10);
+  if (s[1] === s[0] + 1 && s[2] === s[1] + 1) out.push(s[0] - 1);
+  return out;
+}
+
+/**
+ * 平和: 門前、順子＋雀頭、雀頭は2〜10、アガリ牌が順子を両面待ちで完成させる。
+ * 両面: 順子の残り2枚が連続する r, r+1（2〜10の範囲）で、アガリ牌が r-1 か r+2。
+ * ジョーカーは何にでもなれるので両面として扱う。
+ */
+export function isPinfu(dec, closed, winCard) {
+  if (!closed || !winCard || dec.shape !== 'A' || dec.meld.type !== 'run' || dec.meld.open) return false;
+  const pr = dec.pair[0].rank;
+  if (!(pr >= 2 && pr <= 10)) return false;
+  if (dec.pair.some((c) => c.id === winCard.id)) return false;
+  if (winCard.joker) return true;
+  const meld = dec.meld.cards;
+  if (!meld.some((c) => c.id === winCard.id)) return false;
+  const others = meld.filter((c) => c.id !== winCard.id);
+  if (others.some((c) => c.joker)) return true;
+  const [a, b] = others.map((c) => c.rank).sort((x, y) => x - y);
+  if (b !== a + 1) return false; // 連続していない（Q-A など）
+  if (!(a >= 2 && b <= 10)) return false;
+  const w = winCard.rank;
+  if (!(w === a - 1 || w === b + 1)) return false;
+  // 順子として成立しているか（A-2-3 の A 側も可）
+  return isRunRanks([a, b, w]);
+}
+
 const isTerminal = (r) => r === 1 || r === 13; // ジュンチャン: A または K
 const isChantaRank = (r) => r === 1 || r >= 11; // チャンタ: A または J/Q/K（10は含まない）
 
@@ -268,6 +316,30 @@ export function evaluateWin(hand, melds = [], ctx = {}) {
   }
   if (!best) return null;
   const yaku = [...best.yaku];
+  let pinfu = false;
+  if (ctx.winCard && melds.length === 0) {
+    // 同じ分け方で、アガリ牌が順子側に入る分解があれば平和
+    const winId = ctx.winCard.id;
+    for (const concrete of jokerAssignments(hand, melds)) {
+      const tagged = concrete.map((c) => (c.id === winId ? { ...c, winCard: true } : c));
+      for (const dec of decompositions(tagged, melds)) {
+        if (dec.shape !== 'A' || dec.meld.type !== 'run') continue;
+        const sameYaku = yakuForDecomposition(dec, true).reduce((s, y) => s + y.han, 0);
+        if (sameYaku !== best.yakuHan) continue;
+        const wc = tagged.find((c) => c.id === winId);
+        if (wc && isPinfu(dec, true, wc)) { pinfu = true; break; }
+      }
+      if (pinfu) break;
+    }
+  }
+  if (pinfu) {
+    const i = yaku.findIndex((y) => y.key === 'none');
+    if (i >= 0) yaku.splice(i, 1);
+    yaku.unshift({ key: 'pinfu', name: '平和', han: 0 });
+  }
+  // 0翻でも「役」になるもの: リーチ、門前ツモ
+  if (ctx.riichi) yaku.push({ key: 'riichi', name: 'リーチ', han: 0 });
+  if (ctx.tsumo && closed) yaku.push({ key: 'menzenTsumo', name: '門前ツモ', han: 0 });
   const sit = [];
   if (ctx.riichi && ctx.doubleRiichi) sit.push(YAKU.DOUBLE_RIICHI);
   if (ctx.riichi && ctx.ippatsu) sit.push(YAKU.IPPATSU);
@@ -276,16 +348,26 @@ export function evaluateWin(hand, melds = [], ctx = {}) {
   if (ctx.tenhou) sit.push(YAKU.TENHOU);
   if (ctx.chiihou) sit.push(YAKU.CHIIHOU);
   for (const y of sit) yaku.push({ key: y.key, name: y.name, han: y.han });
+  // 役なしアガリ不可: 1翻以上の役、リーチ、門前ツモ、平和 のどれもなければアガれない（ドラだけでは役にならない）
+  const qualified = yaku.some((y) => y.han > 0 || ['riichi', 'menzenTsumo', 'pinfu'].includes(y.key));
+  if (ctx.enforceYaku && !qualified) return null;
+  {
+    const i = yaku.findIndex((y) => y.key === 'none');
+    if (i >= 0 && yaku.length > 1) yaku.splice(i, 1);
+  }
   const yakuHan = yaku.reduce((s, y) => s + y.han, 0);
   const all = [...hand, ...melds.flatMap((m) => m.cards)];
   const dora = countDora(all, ctx.doraInd);
   const ura = ctx.riichi ? countDora(all, ctx.uraInd) : 0;
-  const han = yakuHan + dora + ura;
+  const jokers = all.filter((c) => c.joker).length;
+  const hanBeforeJoker = yakuHan + dora + ura;
+  const jokerPenalty = Math.min(jokers, hanBeforeJoker); // 合計0翻未満にはしない
+  const han = hanBeforeJoker - jokerPenalty;
   const winScore = ctx.isDealer ? Math.floor(han * 1.5) : han;
   const jokerAs = best.concrete.filter((c) => c.asJoker).map((c) => ({ id: c.id, rank: c.rank, suit: c.suit }));
   return {
     shape: best.dec.shape, dec: best.dec, yaku: yaku.length ? yaku : [{ key: 'none', name: '役なし', han: 0 }],
-    yakuHan, dora, ura, han, base: han, dealer: !!ctx.isDealer, winScore, cards: all, jokerAs,
+    qualified, yakuHan, dora, ura, jokers, hanBeforeJoker, jokerPenalty, han, base: han, dealer: !!ctx.isDealer, winScore, cards: all, jokerAs,
   };
 }
 
@@ -330,6 +412,16 @@ export class Game {
   }
 
   get dealer() { return this.round % 4; }
+  /**
+   * 天和・地和: 鳴きがなく、まだ親の2回目のツモが来ていない（最初の1巡）とき、
+   * 親のアガリは天和、子のアガリは地和。ツモでもロンでも成立。
+   */
+  inFirstCycle() { return !this.anyCall && this.drawCount[this.dealer] <= 1; }
+  firstCycleYaku(seat) {
+    if (!this.inFirstCycle()) return { tenhou: false, chiihou: false };
+    return { tenhou: seat === this.dealer, chiihou: seat !== this.dealer };
+  }
+
   ctxFor(seat) {
     return {
       doraInd: this.doraInd, uraInd: this.uraInd, riichi: this.riichi[seat], isDealer: seat === this.dealer,
@@ -381,9 +473,8 @@ export class Game {
   tsumoEval(seat) {
     const p = this.pending;
     if (p.kind !== 'discard' || p.seat !== seat || p.afterCall) return null;
-    return evaluateWin(this.hands[seat], this.melds[seat], { ...this.ctxFor(seat), haitei: this.wall.length === 0,
-      tenhou: seat === this.dealer && this.drawCount[seat] === 1,
-      chiihou: seat !== this.dealer && this.drawCount[seat] === 1 && !this.anyCall });
+    return evaluateWin(this.hands[seat], this.melds[seat], { ...this.ctxFor(seat), winCard: this.drawn, tsumo: true, enforceYaku: true, haitei: this.wall.length === 0,
+      ...this.firstCycleYaku(seat) });
   }
 
   isLocked(seat) { return this.riichi[seat]; }
@@ -406,6 +497,26 @@ export class Game {
   }
 
   waits(seat) { return waitRanks(this.hands[seat], this.melds[seat]); }
+
+  /** 形としては待ちだが、ロンしたときに役がなくてアガれない待ちしかないか */
+  ronYakunashi(seat) {
+    const hand = this.hands[seat];
+    const melds = this.melds[seat];
+    if (hand.length + melds.length * 3 !== 4) return false;
+    const w = waitRanks(hand, melds);
+    if (!w.length) return false;
+    const cands = [];
+    for (let r = 1; r <= 13; r++) for (const su of SUITS) cands.push(makeCard(su, r));
+    for (let i = 1; i <= JOKER_COUNT; i++) cands.push(makeJoker(i));
+    let anyShape = false;
+    for (const c of cands) {
+      if (!isWinningShape([...hand, c], melds)) continue;
+      anyShape = true;
+      const ev = evaluateWin([...hand, c], melds, { ...this.ctxFor(seat), riichi: false, winCard: c, tsumo: false, enforceYaku: true });
+      if (ev) return false;
+    }
+    return anyShape;
+  }
 
   isFuriten(seat) {
     if (this.furitenPerm[seat] || this.furitenTemp[seat]) return true;
@@ -446,7 +557,7 @@ export class Game {
     for (let i = 1; i < 4; i++) {
       const s = (seat + i) % 4;
       const o = {};
-      const ev = evaluateWin([...this.hands[s], card], this.melds[s], { ...this.ctxFor(s), houtei: this.wall.length === 0 });
+      const ev = evaluateWin([...this.hands[s], card], this.melds[s], { ...this.ctxFor(s), winCard: card, tsumo: false, enforceYaku: true, houtei: this.wall.length === 0, ...this.firstCycleYaku(s) });
       if (ev && !this.isFuriten(s)) o.ron = ev;
       if (!card.joker && this.wall.length > 0 && this.melds[s].length === 0 && !this.riichi[s]) {
         const same = this.hands[s].filter((c) => !c.joker && c.rank === card.rank);

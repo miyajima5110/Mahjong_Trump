@@ -32,8 +32,8 @@ export function tenpaiValue(game, seat, hand, melds, un, assumeRiichi = false, m
 }
 /** 自分の最初のツモなら天和/地和の見込みを入れる */
 function sitCtx(game, seat) {
-  if (!game.drawCount || game.drawCount[seat] !== 0) return {};
-  return seat === game.dealer ? { tenhou: true } : (game.anyCall ? {} : { chiihou: true });
+  if (!game.inFirstCycle || !game.inFirstCycle() || game.drawCount[seat] !== 0) return {};
+  return seat === game.dealer ? { tenhou: true } : { chiihou: true };
 }
 
 function tenpaiValueRaw(game, seat, hand, melds, un, assumeRiichi) {
@@ -45,15 +45,18 @@ function tenpaiValueRaw(game, seat, hand, melds, un, assumeRiichi) {
   for (const r of waits) {
     const c = un.cnt[r];
     if (!c) continue;
-    const ev = evaluateWin([...hand, repCard(r, un.seenIds, suit0)], melds, { ...ctx, uraInd: null, ...sitCtx(game, seat) });
-    const han = ev ? ev.han : 0;
+    const rc = repCard(r, un.seenIds, suit0);
+    const ev = evaluateWin([...hand, rc], melds, { ...ctx, uraInd: null, enforceYaku: true, tsumo: melds.length === 0, winCard: rc, ...sitCtx(game, seat) });
+    if (!ev) continue; // 役がなくてアガれない待ちは数えない
+    const han = ev.han;
     outs += c; value += c * (1 + han); hanSum += c * han;
   }
   if (un.jokers) {
     let jk = null;
     for (let i = 1; i <= JOKER_COUNT; i++) if (!un.seenIds.has('JK' + i)) { jk = makeJoker(i); break; }
-    const ev = evaluateWin([...hand, jk], melds, { ...ctx, uraInd: null, ...sitCtx(game, seat) });
-    const han = ev ? ev.han : 0;
+    const ev = evaluateWin([...hand, jk], melds, { ...ctx, uraInd: null, enforceYaku: true, tsumo: melds.length === 0, winCard: jk, ...sitCtx(game, seat) });
+    if (!ev) return { tenpai: waits.length > 0, outs, value, waits, avgHan: outs ? hanSum / outs : 0, yakunashi: true };
+    const han = ev.han;
     outs += un.jokers; value += un.jokers * (1 + han); hanSum += un.jokers * han;
   }
   return { tenpai: true, outs, value, waits, avgHan: outs ? hanSum / outs : 0 };

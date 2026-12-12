@@ -267,8 +267,9 @@ test('ロン成立と点数（子・タンヤオ1翻）', () => {
   g.claim(1, { type: 'ron' });
   assert.equal(g.pending.kind, 'roundEnd');
   assert.equal(g.result.type, 'ron');
-  assert.equal(g.result.eval.han, 1);
-  assert.deepEqual(g.scores, [9, 11, 10, 10]);
+  assert.equal(g.result.eval.han, 3); // タンヤオ1 + 地和2（最初の1巡のロン）
+  assert.ok(names(g.result.eval).includes('地和'));
+  assert.deepEqual(g.scores, [7, 13, 10, 10]);
 });
 
 test('ツモ成立（親・フルハウス+タンヤオ 2翻×1.5=3）と端数なし配分', () => {
@@ -463,8 +464,8 @@ test('ジョーカー2枚', () => {
   const ev = evaluateWin(P('S3 H4 C6 JK1 JK2'), [], NODORA);
   assert.ok(ev);
   assert.ok(names(ev).includes('ストレート'), 'ストレート（+タンヤオ）になるよう選ぶ');
-  assert.equal(ev.han, 3);
-  assert.equal(evaluateWin(P('S3 H4 C9 JK1 JK2'), [], NODORA).han, 1); // 3-4-5 + 9のペア(タンヤオ)
+  assert.equal(ev.han, 1); // 3-2(ジョーカー2枚)
+  assert.equal(evaluateWin(P('S3 H4 C9 JK1 JK2'), [], NODORA).han, 0); // タンヤオ1-2 → 0 // 3-4-5 + 9のペア(タンヤオ)
   assert.equal(evaluateWin(P('S2 H6 CJ JK1 JK2'), [], NODORA), null);
 });
 
@@ -475,9 +476,9 @@ test('ジョーカーはストレート・フラッシュ・ロイヤルにも�
   assert.deepEqual(names(sf), ['ストレートフラッシュ', 'タンヤオ']);
   const rsf = evaluateWin(P('S10 SJ SQ JK1 SA'), [], NODORA);
   assert.deepEqual(names(rsf), ['ロイヤルストレートフラッシュ']);
-  assert.equal(rsf.han, 10);
+  assert.equal(rsf.han, 9); // 10-1
   const rsf2 = evaluateWin(P('S10 JK2 SQ JK1 SA'), [], NODORA);
-  assert.equal(rsf2.han, 10);
+  assert.equal(rsf2.han, 8); // 10-2
   assert.equal(rsf.jokerAs[0].rank, 13);
   assert.equal(rsf.jokerAs[0].suit, 'S');
 });
@@ -485,10 +486,10 @@ test('ジョーカーはストレート・フラッシュ・ロイヤルにも�
 test('ファイブカード 10翻（4枚＋ジョーカー / 3枚＋ジョーカー2枚）、フルハウスとは重複しない', () => {
   const a = evaluateWin(P('S7 H7 D7 C7 JK1'), [], NODORA);
   assert.deepEqual(names(a), ['タンヤオ', 'ファイブカード']);
-  assert.equal(a.han, 11);
+  assert.equal(a.han, 10); // 11-1
   const b = evaluateWin(P('SK HK DK JK1 JK2'), [], NODORA);
   assert.deepEqual(names(b), ['ジュンチャン', 'ファイブカード']);
-  assert.equal(b.han, 12);
+  assert.equal(b.han, 10); // 12-2
   // 鳴いた刻子 + 同じ数字 + ジョーカー でもファイブカード
   const m = [{ type: 'set', cards: P('S9 H9 D9') }];
   const c = evaluateWin(P('C9 JK1'), m, NODORA);
@@ -599,7 +600,7 @@ test('ダブルリーチ +1翻（第一打でリーチ、それまでに鳴き�
   const ev = g.pending.options[0].ron;
   assert.ok(names(ev).includes('ダブルリーチ'));
   assert.ok(names(ev).includes('一発'));
-  assert.equal(ev.han, 1 + 1 + 1);
+  assert.equal(ev.han, 1 + 1 + 1 + 2); // 第一打のロンなので天和+2
 });
 
 test('ダブルリーチは先に鳴きがあると不成立', () => {
@@ -675,7 +676,7 @@ test('海底摸月: 最後の1枚でツモ +1翻', () => {
   g.drawCount[0] = 3; // 天和ではない
   giveTurn(g, 0, P('S3 H4 D5 C8 S8'), P('S8')[0]);
   const ev = g.tsumoEval(0);
-  assert.deepEqual(names(ev), ['タンヤオ', '海底摸月']);
+  assert.deepEqual(names(ev), ['タンヤオ', '海底摸月', '門前ツモ']);
   assert.equal(ev.han, 2);
   g.wall = [P('D2')[0]];
   assert.ok(!names(g.tsumoEval(0)).includes('海底摸月'));
@@ -726,7 +727,7 @@ test('地和: 子が自分の最初のツモでアガると +2翻、それまで
   g.anyCall = true;
   assert.ok(!names(g.tsumoEval(1)).includes('地和'));
   g.anyCall = false;
-  g.drawCount[1] = 2;
+  g.drawCount[0] = 2; // 親の2回目のツモ以降は最初の1巡ではない
   assert.ok(!names(g.tsumoEval(1)).includes('地和'));
 });
 
@@ -751,9 +752,240 @@ test('地和: 実際の進行で、最初のツモ前にポンが入ると消え
 test('ロイヤルストレート 4翻（ジョーカーでも成立）', () => {
   const ev = evaluateWin(P('S10 HJ DQ CK JK1'), [], NODORA);
   assert.deepEqual(names(ev), ['ロイヤルストレート']);
-  assert.equal(han(ev), 4);
+  assert.equal(han(ev), 3); // 4-1
   const ev2 = evaluateWin(P('S10 HJ JK2 CK JK1'), [], NODORA);
   assert.ok(names(ev2).includes('ロイヤルストレート'));
+});
+
+// ================= 今回の追加 =================
+const W = (hand, win, melds = [], ctx = {}) => { const h = P(hand); return evaluateWin(h, melds, { ...NODORA, ...ctx, winCard: h.find((c) => c.id === P(win)[0].id) ?? P(win)[0] }); };
+
+test('平和: 両面待ち＋雀頭2〜10で成立（0翻、タンヤオ等とは併記）', () => {
+  assert.deepEqual(names(W('SA H2 D3 C9 S9', 'SA')), ['平和']); // 役なしの代わりに平和
+  assert.equal(W('SA H2 D3 C9 S9', 'SA').han, 0);
+  assert.deepEqual(names(W('S3 H4 D5 C8 S8', 'S3')), ['タンヤオ', '平和']);
+  assert.deepEqual(names(W('S3 H4 D5 C8 S8', 'D5')), ['タンヤオ', '平和']);
+  assert.deepEqual(names(W('S2 H3 D4 C8 S8', 'D4')), ['タンヤオ', '平和']); // 2-3-4 の 2 か 4 あがり
+  assert.deepEqual(names(W('S8 H9 D10 C5 S5', 'S8')), ['タンヤオ', '平和']);
+});
+
+test('平和: カンチャン・ペンチャン・雀頭あがり・雀頭A/K・鳴きは不成立', () => {
+  assert.ok(!names(W('S3 H4 D5 C8 S8', 'H4')).includes('平和')); // カンチャン
+  assert.ok(!names(W('SA H2 D3 C6 S6', 'D3')).includes('平和')); // ペンチャン A-2 で 3
+  assert.ok(!names(W('SQ HK DA C6 S6', 'DA')).includes('平和')); // ペンチャン Q-K で A
+  assert.ok(!names(W('S3 H4 D5 C8 S8', 'C8')).includes('平和')); // 雀頭あがり
+  assert.ok(!names(W('S3 H4 D5 CA HA', 'S3')).includes('平和')); // 雀頭A
+  assert.ok(!names(W('S3 H4 D5 CK SK', 'D5')).includes('平和')); // 雀頭K
+  assert.ok(!names(W('C8 S8', 'C8', [{ type: 'run', cards: P('S3 H4 D5') }])).includes('平和'));
+  assert.equal(W('C6 S7', 'C6', [{ type: 'run', cards: P('S3 H4 D5') }]), null);
+  assert.ok(!names(W('S5 H5 D5 C8 S8', 'S5')).includes('平和')); // フルハウス
+  assert.ok(!names(W('S3 H4 D5 C6 S7', 'S3')).includes('平和')); // ストレート
+});
+
+test('ジョーカー使用: 1枚につき -1翻（0未満にはしない）', () => {
+  const st = evaluateWin(P('S2 H3 D4 C6 JK1'), [], NODORA); // ストレート2+タンヤオ1-1
+  assert.ok(names(st).includes('ストレート'));
+  assert.equal(st.han, 2);
+  const z = evaluateWin(P('SA H2 D3 C9 JK1'), [], NODORA); // 役なし0-1 → 0
+  assert.equal(z.han, 0); assert.equal(z.jokerPenalty, 0); assert.equal(z.jokers, 1);
+  const d = evaluateWin(P('SA H2 D3 C9 JK1'), [], { doraInd: ind('S9') }); // ドラ1（9）-1 → 0
+  assert.equal(d.dora, 1); assert.equal(d.han, 0);
+  const f1 = evaluateWin(P('S7 H7 D7 C7 JK1'), [], NODORA);
+  assert.equal(f1.han, 10); assert.equal(f1.jokerPenalty, 1);
+  const f2 = evaluateWin(P('SK HK DK JK1 JK2'), [], NODORA);
+  assert.equal(f2.han, 10); assert.equal(f2.jokerPenalty, 2);
+  const nj = evaluateWin(P('S2 H3 D4 C5 S6'), [], NODORA);
+  assert.equal(nj.han, 3); assert.equal(nj.jokers, 0);
+});
+
+test('天和・地和: 最初の1巡のロンでも成立', () => {
+  const g = new Game({ rng: makeRng(31) });
+  g.startRound();
+  g.doraInd = ind('C12'); g.uraInd = ind('H12');
+  // 親(0)が捨て、子(1)が捨て → 親(0)がロン = 天和
+  quietHands(g);
+  g.hands[0] = P('S3 H4 D5 C8');
+  g.hands[1] = P('S2 H6 D10 CK');
+  giveTurn(g, 1, [...P('S2 H6 D10 CK'), P('S8')[0]], P('S8')[0]);
+  g.drawCount = [1, 1, 0, 0];
+  g.discard(1, 'S8');
+  assert.ok(g.pending.options[0]?.ron);
+  assert.ok(names(g.pending.options[0].ron).includes('天和'));
+  assert.ok(!names(g.pending.options[0].ron).includes('地和'));
+});
+
+test('地和ロン: 最初の1巡で子がロン +2、2巡目は不成立、鳴きで不成立', () => {
+  const mk = () => {
+    const g = new Game({ rng: makeRng(32) });
+    g.startRound();
+    g.doraInd = ind('C12'); g.uraInd = ind('H12');
+    quietHands(g);
+    g.hands[2] = P('S3 H4 D5 C8');
+    return g;
+  };
+  let g = mk();
+  giveTurn(g, 1, [...P('S2 H6 D10 CK'), P('S8')[0]], P('S8')[0]);
+  g.drawCount = [1, 1, 0, 0];
+  g.discard(1, 'S8');
+  assert.ok(names(g.pending.options[2].ron).includes('地和'));
+  assert.equal(g.pending.options[2].ron.han, 1 + 2);
+  g = mk();
+  giveTurn(g, 1, [...P('S2 H6 D10 CK'), P('S8')[0]], P('S8')[0]);
+  g.drawCount = [2, 2, 1, 1];
+  g.discard(1, 'S8');
+  assert.ok(!names(g.pending.options[2].ron).includes('地和'));
+  g = mk();
+  giveTurn(g, 1, [...P('S2 H6 D10 CK'), P('S8')[0]], P('S8')[0]);
+  g.drawCount = [1, 1, 0, 0];
+  g.anyCall = true;
+  g.discard(1, 'S8');
+  assert.ok(!names(g.pending.options[2].ron).includes('地和'));
+});
+
+// ---- 一発ツモ ----
+function riichiThenTsumo({ humanSeat = 0, call = false, secondDraw = false } = {}) {
+  const g = new Game({ rng: makeRng(41) });
+  g.startRound();
+  g.doraInd = ind('C12'); g.uraInd = ind('H12');
+  const S = humanSeat;
+  const order = [1, 2, 3].map((i) => (S + i) % 4);
+  for (let s = 0; s < 4; s++) g.hands[s] = P('S2 H6 D10 CK');
+  if (call) g.hands[order[1]] = P('C7 D7 C2 C3');
+  g.hands[S] = P('S3 H4 D5 C8 SJ'); g.drawn = P('SJ')[0];
+  g.pending = { kind: 'discard', seat: S, afterCall: false };
+  g.firstDiscardDone = [true, true, true, true];
+  g.drawCount = [3, 3, 3, 3];
+  g.discard(S, 'S11', { riichi: true });
+  passAll(g);
+  // 他家3人の番
+  const draws = call ? ['H7', 'S4', 'D4'] : ['C4', 'D4', 'H9'];
+  for (let k = 0; k < 3; k++) {
+    const s = order[k];
+    if (g.pending.kind !== 'discard' || g.pending.seat !== s) throw new Error('unexpected turn ' + JSON.stringify(g.pending.kind) + g.pending.seat);
+    g.hands[s] = [...g.hands[s], P(draws[k])[0]]; g.drawn = P(draws[k])[0];
+    // CPUの判断で捨てる（鳴きはしない想定）
+    g.discard(s, draws[k]);
+    if (call && k === 0) {
+      if (g.pending.kind !== 'claims' || !g.pending.options[order[1]]?.pon) throw new Error('pon expected');
+      g.claim(order[1], { type: 'pon', cards: g.pending.options[order[1]].pon[0] });
+      passAll(g);
+      g.discard(order[1], 'C2'); // ポンした人が1枚捨てる
+      passAll(g);
+      k++; // order[1] は鳴いたので通常のツモはない
+      continue;
+    }
+    passAll(g);
+  }
+  if (g.pending.kind !== 'discard' || g.pending.seat !== S) throw new Error('not back to riichi player');
+  g.hands[S] = [...P('S3 H4 D5 C8'), P('H8')[0]]; g.drawn = P('H8')[0];
+  if (secondDraw) {
+    g.hands[S] = [...P('S3 H4 D5 C8'), P('H9')[0]]; g.drawn = P('H9')[0];
+    g.discard(S, 'H9');
+    passAll(g);
+    for (let k = 0; k < 3; k++) {
+      const s = order[k];
+      g.hands[s] = [...g.hands[s], P('D2')[0]]; g.drawn = P('D2')[0];
+      g.discard(s, g.hands[s].at(-1).id === 'D2' ? 'D2' : g.hands[s].at(-1).id);
+      passAll(g);
+    }
+    g.hands[S] = [...P('S3 H4 D5 C8'), P('H8')[0]]; g.drawn = P('H8')[0];
+  }
+  return g;
+}
+
+test('一発ツモ: リーチ後の最初のツモでアガると一発（人間=席0）', () => {
+  const g = riichiThenTsumo({ humanSeat: 0 });
+  const ev = g.tsumoEval(0);
+  assert.ok(ev);
+  assert.ok(names(ev).includes('一発'), JSON.stringify(names(ev)));
+  g.tsumo(0);
+  assert.ok(names(g.result.eval).includes('一発'));
+});
+
+test('一発ツモ: CPU（席2）でも一発', () => {
+  const g = riichiThenTsumo({ humanSeat: 2 });
+  const ev = g.tsumoEval(2);
+  assert.ok(names(ev).includes('一発'), JSON.stringify(names(ev)));
+});
+
+test('一発ツモ: 途中でポンが入ると消える', () => {
+  const g = riichiThenTsumo({ humanSeat: 0, call: true });
+  const ev = g.tsumoEval(0);
+  assert.ok(ev);
+  assert.ok(!names(ev).includes('一発'), JSON.stringify(names(ev)));
+});
+
+test('一発: リーチ後の最初のツモを見送って捨てると、その後は一発なし', () => {
+  const g = riichiThenTsumo({ humanSeat: 0, secondDraw: true });
+  const ev = g.tsumoEval(0);
+  assert.ok(ev);
+  assert.ok(!names(ev).includes('一発'), JSON.stringify(names(ev)));
+});
+
+// ================= 役なしアガリ不可 =================
+test('役なしアガリ不可: 門前ダマのロンは役がなければ不可、門前ツモ・リーチ・平和なら可', () => {
+  const h = P('SA H2 D3 C9 S9'); // A-2-3 + 9,9 : 役なしの形
+  // ロン（ダマ）: 9 で雀頭あがり → 役なし → 不可
+  assert.equal(evaluateWin(h, [], { ...NODORA, winCard: P('C9')[0], tsumo: false, enforceYaku: true }), null);
+  // 門前ツモ → 門前ツモ 0翻で可
+  const ts = evaluateWin(h, [], { ...NODORA, winCard: P('C9')[0], tsumo: true, enforceYaku: true });
+  assert.ok(ts); assert.deepEqual(names(ts), ['門前ツモ']); assert.equal(ts.han, 0);
+  // リーチ → リーチ 0翻で可
+  const ri = evaluateWin(h, [], { ...NODORA, riichi: true, winCard: P('C9')[0], tsumo: false, enforceYaku: true });
+  assert.ok(ri); assert.ok(names(ri).includes('リーチ'));
+  // ドラだけでも役にはならない
+  assert.equal(evaluateWin(h, [], { doraInd: ind('C9'), winCard: P('C9')[0], tsumo: false, enforceYaku: true }), null);
+  // 平和（両面）ならダマのロンでも可
+  const pf = evaluateWin(h, [], { ...NODORA, winCard: P('SA')[0], tsumo: false, enforceYaku: true });
+  assert.ok(pf); assert.deepEqual(names(pf), ['平和']);
+});
+
+test('役なしアガリ不可: 鳴いた手は役がなければツモもロンも不可、役があれば可', () => {
+  const m = [{ type: 'run', cards: P('SA H2 D3') }];
+  const h = P('C9 S9');
+  assert.equal(evaluateWin(h, m, { ...NODORA, winCard: P('C9')[0], tsumo: true, enforceYaku: true }), null);
+  assert.equal(evaluateWin(h, m, { ...NODORA, winCard: P('C9')[0], tsumo: false, enforceYaku: true }), null);
+  // 海底なら可
+  const ht = evaluateWin(h, m, { ...NODORA, winCard: P('C9')[0], tsumo: true, haitei: true, enforceYaku: true });
+  assert.ok(ht); assert.ok(names(ht).includes('海底摸月'));
+  // タンヤオがあれば可
+  const ty = evaluateWin(P('C8 S8'), [{ type: 'run', cards: P('S3 H4 D5') }], { ...NODORA, tsumo: true, enforceYaku: true });
+  assert.ok(ty); assert.deepEqual(names(ty), ['タンヤオ']);
+});
+
+test('役なしアガリ不可: 実際の進行で、ダマの役なしロンは選択肢に出ない', () => {
+  const g = new Game({ rng: makeRng(51) });
+  g.startRound();
+  g.doraInd = ind('C12'); g.uraInd = ind('H12');
+  quietHands(g);
+  g.hands[1] = P('SA H2 D3 C9'); // 9 待ち（雀頭）、役なし
+  g.drawCount = [2, 2, 1, 1]; // 最初の1巡ではない（地和なし）
+  giveTurn(g, 0, P('S5 H7 DJ C4 C9'), P('C9')[0]);
+  g.discard(0, 'C9');
+  assert.ok(!(g.pending.options?.[1]?.ron), 'ダマ役なしロンは不可');
+  // リーチしていれば可
+  const g2 = new Game({ rng: makeRng(52) });
+  g2.startRound();
+  g2.doraInd = ind('C12'); g2.uraInd = ind('H12');
+  quietHands(g2);
+  g2.hands[1] = P('SA H2 D3 C9');
+  g2.riichi[1] = true;
+  g2.drawCount = [2, 2, 1, 1];
+  giveTurn(g2, 0, P('S5 H7 DJ C4 C9'), P('C9')[0]);
+  g2.discard(0, 'C9');
+  assert.ok(g2.pending.options?.[1]?.ron, 'リーチなら可');
+});
+
+test('役なしアガリ不可: 門前の役なしでもツモなら可（門前ツモ）', () => {
+  const g = new Game({ rng: makeRng(53) });
+  g.startRound();
+  g.doraInd = ind('C12'); g.uraInd = ind('H12');
+  g.drawCount = [2, 2, 2, 2];
+  giveTurn(g, 0, P('SA H2 D3 C9 S9'), P('S9')[0]);
+  const ev = g.tsumoEval(0);
+  assert.ok(ev); assert.deepEqual(names(ev), ['門前ツモ']);
+  g.tsumo(0);
+  assert.deepEqual(g.scores, [10, 10, 10, 10]);
 });
 
 // ---- CPU同士の8局シミュレーション ----

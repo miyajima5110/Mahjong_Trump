@@ -22,7 +22,7 @@ await page.screenshot({ path: OUT + '/01_start.png' });
 await page.tap('#btnRules');
 await page.waitForSelector('#yakuModal:not(.hidden)');
 const yakuText = await page.textContent('#yakuBody');
-for (const k of ['ロイヤルストレートフラッシュ', 'ジュンチャン', 'チャンタ', 'フルハウス', 'ドラ', '×1.5', 'ファイブカード', 'ダブルリーチ', '一発', '海底摸月', '河底撈魚', 'ジョーカー', '同巡内フリテン', '天和', '地和', '5枚全部がドラ', '2〜10']) if (!yakuText.includes(k)) errors.push('yaku text missing ' + k);
+for (const k of ['ロイヤルストレートフラッシュ', 'ジュンチャン', 'チャンタ', 'フルハウス', 'ドラ', '×1.5', 'ファイブカード', 'ダブルリーチ', '一発', '海底摸月', '河底撈魚', 'ジョーカー', '同巡内フリテン', '天和', '地和', '5枚全部がドラ', '2〜10', '平和', '-1翻', '門前ツモ', '役が1つ以上ないとアガれません']) if (!yakuText.includes(k)) errors.push('yaku text missing ' + k);
 await page.screenshot({ path: OUT + '/02_yaku.png' });
 await page.tap('#yakuModal .sheet-foot [data-close]');
 await page.tap('#btnStart');
