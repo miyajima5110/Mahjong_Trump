@@ -257,7 +257,6 @@ export function isPinfu(dec, closed, winCard) {
   return isRunRanks([a, b, w]);
 }
 
-const isTerminal = (r) => r === 1 || r === 13; // ジュンチャン: A または K
 const isChantaRank = (r) => r === 1 || r >= 11; // チャンタ: A または J/Q/K（10は含まない）
 
 /** 1つの分解に対する役（ドラ・状況役以外）を返す */
@@ -279,7 +278,8 @@ export function yakuForDecomposition(dec, closed) {
     const five = dec.meld.type === 'set' && mr[0] === pr;
     if (five) add(YAKU.FIVE);
     else if (dec.meld.type === 'set') add(YAKU.FULLHOUSE);
-    if (isTerminal(pr) && mr.some(isTerminal)) add(YAKU.JUNCHAN);
+    // ジュンチャン: 展開した5枚すべてが A/J/Q/K（ジョーカーは A/J/Q/K として使う）
+    if (ranks.every(isChantaRank)) add(YAKU.JUNCHAN);
     else if (isChantaRank(pr) && mr.some(isChantaRank)) add(YAKU.CHANTA);
     if (flush && !five) add(YAKU.FLUSH, closed ? YAKU.FLUSH.han : YAKU.FLUSH.openHan);
   }
@@ -421,7 +421,8 @@ export class Game {
    */
   inFirstCycle() { return !this.anyCall && this.drawCount[this.dealer] <= 1; }
   firstCycleYaku(seat) {
-    if (!this.inFirstCycle()) return { tenhou: false, chiihou: false };
+    // 自分の最初の番を終えて捨てた人は、最初の1巡でも天和・地和にならない
+    if (!this.inFirstCycle() || this.discards[seat].length > 0) return { tenhou: false, chiihou: false };
     return { tenhou: seat === this.dealer, chiihou: seat !== this.dealer };
   }
 

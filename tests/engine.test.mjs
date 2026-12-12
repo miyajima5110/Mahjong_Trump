@@ -80,15 +80,16 @@ test('10はチャンタではなくタンヤオ（2〜10）', () => {
   const ev4 = evaluateWin(P('S8 H9 D10 C10 JK1'), [], NODORA);
   assert.ok(names(ev4).includes('タンヤオ'));
   assert.ok(!names(ev4).includes('チャンタ'));
-  // ジョーカー: 9-10-J + J J ではなく、J J J + 9 9 ならチャンタ
+  // ジョーカー: Q Q Q + J JK → J として使えば J J J + Q Q。5枚すべて A/J/Q/K なのでジュンチャン
   const ev5 = evaluateWin(P('SQ HQ DQ CJ JK1'), [], NODORA);
-  assert.ok(names(ev5).includes('チャンタ'));
+  assert.ok(names(ev5).includes('ジュンチャン'));
+  assert.ok(!names(ev5).includes('チャンタ'));
 });
 
-test('ジュンチャン 2翻（A/K）はチャンタと重複しない', () => {
+test('ジュンチャン 2翻（旧: A-2-3 + K K はジュンチャンだったが、2・3 があるのでチャンタのみ）', () => {
   const ev = evaluateWin(P('SA H2 D3 CK SK'), [], NODORA);
-  assert.deepEqual(names(ev), ['ジュンチャン']);
-  assert.equal(han(ev), 2);
+  assert.deepEqual(names(ev), ['チャンタ']);
+  assert.equal(han(ev), 1);
 });
 
 test('フルハウス＋ジュンチャンは重ねがけ（3翻）', () => {
@@ -178,7 +179,7 @@ test('ドラは表示牌の数字そのもの＋次の数字（マーク不問�
 test('K表示ならA、Kがドラ（回り込み）', () => {
   const ev = evaluateWin(P('SA H2 D3 CK SK'), [], { doraInd: ind('HK') });
   assert.equal(ev.dora, 3); // A,K,K
-  assert.equal(ev.han, 2 + 3);
+  assert.equal(ev.han, 1 + 3); // チャンタ1 + ドラ3
 });
 
 test('裏ドラはリーチ和了のときだけ。表と同じ数字なら両方数える', () => {
@@ -600,7 +601,7 @@ test('ダブルリーチ +1翻（第一打でリーチ、それまでに鳴き�
   const ev = g.pending.options[0].ron;
   assert.ok(names(ev).includes('ダブルリーチ'));
   assert.ok(names(ev).includes('一発'));
-  assert.equal(ev.han, 1 + 1 + 1 + 2); // 第一打のロンなので天和+2
+  assert.equal(ev.han, 1 + 1 + 1); // 親はすでに第一打を出しているので天和なし
 });
 
 test('ダブルリーチは先に鳴きがあると不成立', () => {
@@ -1167,4 +1168,81 @@ test('CPU: 役つきの待ちがあっても、その待ちが全部見えてい
   const dead = claimSetup('S7 H7 D7 C12', 'C7', { dora: 'JK1' });
   dead.discards[2].push({ card: P('JK2')[0], riichi: false });
   assert.equal(decideClaim(dead, 1, dead.pending.options[1]).type, 'pass');
+});
+
+// ---- t299u: 天和・地和は自分の最初の番を終えたら不成立 / ジュンチャンは5枚すべて A/J/Q/K ----
+const passClaims = (g) => { while (g.pending.kind === 'claims') for (const s of Object.keys(g.pending.options)) if (g.pending.kind === 'claims' && !g.pending.decisions[s]) g.claim(Number(s), { type: 'pass' }); };
+function realGame({ hands, draws, dora = 'CK' }) {
+  // draws: 山から引く順（親の最初のツモから）
+  const g = new Game({ rng: makeRng(3) });
+  g.startRound(deckFor({ dora: P(dora)[0], ura: P('H9')[0], hands: hands.map((h) => P(h)), wall: P(draws.join(' ')) }));
+  return g;
+}
+const disc = (g, seat, id, riichi = false) => { g.discard(seat, id, { riichi }); passClaims(g); };
+
+test('t299u 天和: 親の最初のツモでツモアガリ → 天和', () => {
+  const g = realGame({ hands: ['S3 H4 D5 C8', 'S2 H6 D10 C12', 'C2 D4 C6 C10', 'D9 S10 HQ H2'], draws: ['S8', 'C5', 'C7'] });
+  assert.equal(g.discards[0].length, 0);
+  const ev = g.tsumoEval(0);
+  assert.ok(names(ev).includes('天和'));
+});
+
+test('t299u 天和: 親が第一打（リーチ）した後、次の人の第一打でロン → 天和なし', () => {
+  const g = realGame({ hands: ['S3 H4 D5 C8', 'S2 H6 D10 C12', 'C2 D4 C6 C10', 'D9 S10 HQ H2'], draws: ['S11', 'S8', 'C7'] });
+  g.discard(0, 'S11', { riichi: true });
+  passClaims(g);
+  assert.equal(g.discards[0].length, 1);
+  assert.equal(g.pending.kind, 'discard'); assert.equal(g.pending.seat, 1);
+  g.discard(1, 'S8');
+  assert.ok(g.pending.options[0]?.ron);
+  const n = names(g.pending.options[0].ron);
+  assert.ok(!n.includes('天和'));
+  assert.ok(n.includes('ダブルリーチ'));
+});
+
+test('t299u 地和: 子が親の第一打でロン（自分の番の前） → 地和', () => {
+  const g = realGame({ hands: ['S8 D6 H10 C12', 'S3 H4 D5 C8', 'D4 C6 C10 H11', 'D9 S10 HQ H2'], draws: ['D2', 'C7', 'S7'] });
+  g.discard(0, 'S8');
+  assert.equal(g.discards[1].length, 0);
+  assert.ok(names(g.pending.options[1].ron).includes('地和'));
+});
+
+test('t299u 地和: 子が自分の最初のツモでツモアガリ → 地和', () => {
+  const g = realGame({ hands: ['C2 D6 H10 C12', 'S3 H4 D5 C8', 'D4 C6 C10 H11', 'D9 S10 HQ H2'], draws: ['D2', 'S8', 'C7'] });
+  disc(g, 0, 'D2');
+  assert.equal(g.pending.seat, 1);
+  assert.equal(g.drawn.id, 'S8');
+  assert.ok(names(g.tsumoEval(1)).includes('地和'));
+});
+
+test('t299u 地和: 子が自分の第一打を出した後、後の人の第一打でロン → 地和なし', () => {
+  const g = realGame({ hands: ['C2 D6 H10 C12', 'S3 H4 D5 C8', 'S8 C6 C10 H11', 'D9 S10 HQ H2'], draws: ['D2', 'C7', 'D7'] });
+  disc(g, 0, 'D2');
+  disc(g, 1, 'C7');
+  assert.equal(g.discards[1].length, 1);
+  assert.equal(g.pending.seat, 2);
+  g.discard(2, 'S8');
+  assert.ok(g.pending.options[1]?.ron);
+  assert.ok(!names(g.pending.options[1].ron).includes('地和'));
+});
+
+test('t299u チャンタ: A-2-3 + J J、9-10-J + K K はチャンタ1翻', () => {
+  for (const h of ['SA H2 D3 CJ HJ', 'S9 H10 DJ CK SK']) {
+    const ev = evaluateWin(P(h), [], NODORA);
+    assert.deepEqual(names(ev), ['チャンタ'], h);
+    assert.equal(ev.han, 1);
+  }
+});
+
+test('t299u ジュンチャン: 5枚すべて A/J/Q/K（+ジョーカー）なら2翻、チャンタとは重複しない', () => {
+  const a = evaluateWin(P('SJ HQ DK CA HA'), [], NODORA);
+  assert.deepEqual(names(a), ['ジュンチャン']); assert.equal(a.han, 2);
+  const b = evaluateWin(P('SQ HK DA CQ JK1'), [], NODORA);
+  assert.deepEqual(names(b), ['ジュンチャン']); assert.equal(b.han, 1); // 2 - ジョーカー1
+  const c = evaluateWin(P('SJ HJ DJ CQ HQ'), [], NODORA);
+  assert.deepEqual(names(c), ['ジュンチャン', 'フルハウス']); assert.equal(c.han, 3);
+  const d = evaluateWin(P('SA H2 D3 CK SK'), [], NODORA);
+  assert.deepEqual(names(d), ['チャンタ']);
+  const e = evaluateWin(P('SA HA DA CA JK1'), [], NODORA); // ファイブカード + ジュンチャン
+  assert.ok(names(e).includes('ジュンチャン')); assert.ok(names(e).includes('ファイブカード'));
 });
