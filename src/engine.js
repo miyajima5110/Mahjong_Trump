@@ -407,11 +407,14 @@ export class Game {
     this.names = names;
     this.scores = [START_SCORE, START_SCORE, START_SCORE, START_SCORE];
     this.round = 0;
+    this.dealerSeat = 0;
+    this.honba = 0;
+    this.handsPlayed = 0;
     this.history = [];
     this.pending = { kind: 'idle' };
   }
 
-  get dealer() { return this.round % 4; }
+  get dealer() { return this.dealerSeat; }
   /**
    * 天和・地和: 鳴きがなく、まだ親の2回目のツモが来ていない（最初の1巡）とき、
    * 親のアガリは天和、子のアガリは地和。ツモでもロンでも成立。
@@ -640,6 +643,8 @@ export class Game {
   _finish(res) {
     if (res.eval && this.riichi[res.winner]) res.uraRevealed = true;
     res.round = this.round;
+    res.honba = this.honba;
+    res.renchan = res.winner !== null && res.winner === this.dealer;
     res.riichiSeats = [...this.riichi];
     res.meldCount = this.melds.map((m) => m.length);
     res.dealer = this.dealer;
@@ -658,8 +663,15 @@ export class Game {
 
   nextRound() {
     if (this.pending.kind !== 'roundEnd') throw new Error('round not ended');
-    this.round++;
-    if (this.round >= ROUNDS) { this.pending = { kind: 'matchEnd' }; return; }
+    this.handsPlayed++;
+    if (this.result && this.result.renchan) {
+      this.honba++;
+    } else {
+      this.round++;
+      this.dealerSeat = (this.dealerSeat + 1) % 4;
+      this.honba = 0;
+      if (this.round >= ROUNDS) { this.pending = { kind: 'matchEnd' }; return; }
+    }
     this.startRound();
   }
 

@@ -80,7 +80,7 @@ function buildRules() {
   const r = el('div', 'rules');
   r.innerHTML =
     '<h3>基本</h3><ul>' +
-    '<li>4人対戦（あなた＋CPU3人）。52枚＋ジョーカー2枚の54枚。全8局で、親は1局ごとに交代（全員2回ずつ）。</li>' +
+    '<li>4人対戦（あなた＋CPU3人）。52枚＋ジョーカー2枚の54枚。全8局。親がアガったときは親続行（連荘）で局は進まず本場が増える。子のアガリか流局で親が交代し、局が進む。</li>' +
     '<li>最初に4枚ずつ配られ、自分の番に山から1枚引いて1枚捨てる。5枚でアガリ形になればアガリ。</li>' +
     '<li>山（36枚）が無くなったら流局（点数移動なし）。</li>' +
     '<li>全員10翻からスタート。翻はマイナスにもなる。</li></ul>' +
@@ -159,7 +159,7 @@ function render() {
   const g = game;
   const roundIdx = Math.min(g.round, ROUNDS - 1);
   $('#roundName').textContent = ROUND_NAMES[roundIdx];
-  $('#roundSub').textContent = '第' + (roundIdx + 1) + '局 / 全' + ROUNDS + '局';
+  $('#roundSub').textContent = (roundIdx + 1) + '/' + ROUNDS + '局' + (g.honba > 0 ? ' ' + g.honba + '本場' : '');
   $('#wallLeft').textContent = '残り' + (g.wall ? g.wall.length : 0) + '枚';
   const dc = $('#doraCard'); dc.innerHTML = '';
   if (g.doraInd) dc.appendChild(cardEl(g.doraInd, 'sm', { dora: false }));
@@ -425,7 +425,9 @@ function showResult() {
     t.appendChild(tr);
   }
   b.appendChild(t);
-  $('#btnNext').textContent = res.round >= ROUNDS - 1 ? '最終結果へ' : '次の局へ';
+  if (res.renchan) b.appendChild(el('div', 'renchan-note', '親続行（連荘）　→ ' + ((res.honba || 0) + 1) + '本場'));
+  const lastRound = res.round >= ROUNDS - 1 && !res.renchan;
+  $('#btnNext').textContent = lastRound ? '最終結果へ' : (res.renchan ? '次の局へ（連荘）' : '次の局へ');
   openModal('resultModal');
 }
 

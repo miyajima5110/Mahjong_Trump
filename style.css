@@ -133,3 +133,5 @@ table.scores td.num{text-align:right;font-weight:800}
 .card.joker.sm .rk::before{content:"JK";font-size:9px}
 .card.joker.sm .st{font-size:11px;margin-top:10px}
 .joker-as{color:#d9b8ff;font-size:13px!important}
+.round-sub{white-space:nowrap}
+.renchan-note{text-align:center;font-weight:900;color:#2a1d02;background:var(--gold);border-radius:10px;padding:6px;margin:8px 0}

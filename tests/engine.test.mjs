@@ -988,6 +988,84 @@ test('役なしアガリ不可: 門前の役なしでもツモなら可（門前
   assert.deepEqual(g.scores, [10, 10, 10, 10]);
 });
 
+// ================= 親続行（連荘） =================
+function endWith(g, winner) {
+  // 局を強制終了させる（winner=null は流局）
+  if (winner === null) g._finish({ type: 'draw', winner: null, from: null, eval: null, deltas: [0, 0, 0, 0] });
+  else g._finish({ type: 'tsumo', winner, from: null, card: null, eval: null, deltas: [0, 0, 0, 0] });
+}
+
+test('連荘: 親のツモで親続行、局は進まず本場+1', () => {
+  const g = new Game({ rng: makeRng(61) });
+  g.startRound();
+  endWith(g, 0);
+  assert.equal(g.result.renchan, true);
+  g.nextRound();
+  assert.equal(g.round, 0); assert.equal(g.dealer, 0); assert.equal(g.honba, 1);
+});
+
+test('連荘: 親のロンでも親続行', () => {
+  const g = new Game({ rng: makeRng(62) });
+  g.startRound();
+  g._finish({ type: 'ron', winner: 0, from: 2, card: null, eval: null, deltas: [0, 0, 0, 0] });
+  assert.equal(g.result.renchan, true);
+  g.nextRound();
+  assert.equal(g.round, 0); assert.equal(g.dealer, 0); assert.equal(g.honba, 1);
+});
+
+test('連荘: 連続すると本場 0→1→2', () => {
+  const g = new Game({ rng: makeRng(63) });
+  g.startRound();
+  assert.equal(g.honba, 0);
+  endWith(g, 0); g.nextRound(); assert.equal(g.honba, 1);
+  endWith(g, 0); g.nextRound(); assert.equal(g.honba, 2);
+  assert.equal(g.round, 0); assert.equal(g.dealer, 0);
+});
+
+test('子のアガリで局が進み、親交代、本場0に戻る', () => {
+  const g = new Game({ rng: makeRng(64) });
+  g.startRound();
+  endWith(g, 0); g.nextRound(); assert.equal(g.honba, 1);
+  endWith(g, 2);
+  assert.equal(g.result.renchan, false);
+  g.nextRound();
+  assert.equal(g.round, 1); assert.equal(g.dealer, 1); assert.equal(g.honba, 0);
+});
+
+test('流局で局が進み、親交代、本場0に戻る', () => {
+  const g = new Game({ rng: makeRng(65) });
+  g.startRound();
+  endWith(g, 0); g.nextRound(); assert.equal(g.honba, 1);
+  endWith(g, null);
+  assert.equal(g.result.renchan, false);
+  g.nextRound();
+  assert.equal(g.round, 1); assert.equal(g.dealer, 1); assert.equal(g.honba, 0);
+});
+
+test('8局目: 親アガリなら続行、子アガリなら終了', () => {
+  const g = new Game({ rng: makeRng(66) });
+  g.startRound();
+  for (let i = 0; i < 7; i++) { endWith(g, (g.dealer + 1) % 4); g.nextRound(); }
+  assert.equal(g.round, 7);
+  const d = g.dealer;
+  endWith(g, d);
+  g.nextRound();
+  assert.equal(g.pending.kind, 'discard');
+  assert.equal(g.round, 7); assert.equal(g.dealer, d); assert.equal(g.honba, 1);
+  endWith(g, (d + 1) % 4);
+  g.nextRound();
+  assert.equal(g.pending.kind, 'matchEnd');
+});
+
+test('8局目: 流局なら終了', () => {
+  const g = new Game({ rng: makeRng(67) });
+  g.startRound();
+  for (let i = 0; i < 7; i++) { endWith(g, (g.dealer + 1) % 4); g.nextRound(); }
+  endWith(g, null);
+  g.nextRound();
+  assert.equal(g.pending.kind, 'matchEnd');
+});
+
 // ---- CPU同士の8局シミュレーション ----
 export function simulateMatch(seed) {
   const g = new Game({ rng: makeRng(seed) });
@@ -1010,10 +1088,11 @@ test('CPU同士の8局シミュレーション 30試合: 例外なし・合計40
   const stat = { ron: 0, tsumo: 0, draw: 0, zero: 0, riichi: 0, calls: 0 };
   for (let seed = 1; seed <= 30; seed++) {
     const g = simulateMatch(seed);
-    assert.equal(g.history.length, 8);
+    assert.ok(g.history.length >= 8);
     assert.equal(g.scores.reduce((a, b) => a + b, 0), 40);
-    const dealers = g.history.map((h) => h.dealer);
-    assert.deepEqual(dealers, [0, 1, 2, 3, 0, 1, 2, 3]);
+    // 親は、親がアガらなかったときだけ次へ進む
+    let d = 0;
+    for (const h of g.history) { assert.equal(h.dealer, d); if (!h.renchan) d = (d + 1) % 4; }
     for (const h of g.history) {
       stat[h.type]++;
       stat.riichi += h.riichiSeats.filter(Boolean).length;
