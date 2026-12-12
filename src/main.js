@@ -1,0 +1,426 @@
+// Mahjong_Trump — 画面と操作
+import {
+  Game, waitRanks, SUIT_SYMBOL, RANK_LABEL, ROUND_NAMES, ROUNDS, doraRanksOf, sortCards, parseCards, cardLabel,
+} from './engine.js';
+import { cpuTurn, cpuClaims } from './ai.js';
+
+const $ = (s) => document.querySelector(s);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let game = null;
+let busy = false;
+let speed = 650;
+let selected = null;
+let riichiMode = false;
+let message = '';
+const POS = { 1: '下家', 2: '対面', 3: '上家' };
+
+// テスト用フック
+window.__mt = {
+  get game() { return game; },
+  setSpeed(ms) { speed = ms; },
+};
+
+function el(tag, cls, html) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (html !== undefined) e.innerHTML = html;
+  return e;
+}
+
+function isDoraRank(r) {
+  return !!game && !!game.doraInd && doraRanksOf(game.doraInd).includes(r);
+}
+
+function cardEl(c, size = '', { dora = true } = {}) {
+  const red = c.suit === 'H' || c.suit === 'D';
+  const e = el('div', 'card' + (size ? ' ' + size : '') + (red ? ' red' : '') + (dora && isDoraRank(c.rank) ? ' dora' : ''));
+  e.innerHTML = '<span class="rk">' + RANK_LABEL[c.rank] + '</span><span class="st">' + SUIT_SYMBOL[c.suit] + '</span>';
+  e.dataset.id = c.id;
+  e.setAttribute('aria-label', cardLabel(c));
+  return e;
+}
+function backEl(size = 'sm') { return el('div', 'card back ' + size); }
+const rankList = (rs) => rs.map((r) => RANK_LABEL[r]).join('・');
+
+// ---- 役の説明 ----
+const YAKU_DOC = [
+  ['役なし', '0翻', '面子（順子 or 刻子）＋雀頭の形だけ。ドラが無ければ本当に0点アガリ（±0）。', 'SA H2 D3 C9 S9'],
+  ['タンヤオ', '1翻', '5枚すべてが2〜9（A・10・J・Q・Kを含まない）。', 'S3 H4 D5 C8 S8'],
+  ['チャンタ', '1翻', '面子と雀頭の両方に A または 10・J・Q・K を含む（鳴いても1翻）。', 'S8 H9 D10 CJ SJ'],
+  ['フルハウス', '1翻', '刻子（同じ数字3枚）＋雀頭。', 'S5 H5 D5 C8 S8'],
+  ['ストレート', '2翻', '5枚の連番。A-2-3-4-5 〜 10-J-Q-K-A。門前（鳴きなし）のみ。', 'S2 H3 D4 C5 S6'],
+  ['ジュンチャン', '2翻', '面子と雀頭の両方に A または K を含む。チャンタとは重複しない（鳴いても2翻）。', 'SA H2 D3 CK SK'],
+  ['フラッシュ', '3翻（鳴き2翻）', 'アガリ形を満たした上で5枚すべて同じマーク。フラッシュだけではアガれない。', 'H2 H3 H4 H5 H7|※形が必要'],
+  ['ロイヤルストレート', '4翻', '10-J-Q-K-A のストレート。ストレートとは重複しない。門前のみ。', 'S10 HJ DQ CK SA'],
+  ['ストレートフラッシュ', '6翻', '5枚同じマークのストレート。ストレート・フラッシュとは重複しない。門前のみ。', 'H5 H6 H7 H8 H9'],
+  ['ロイヤルストレートフラッシュ', '10翻', '同じマークの 10-J-Q-K-A。下の役とは重複しない。門前のみ。', 'S10 SJ SQ SK SA'],
+];
+function buildRules() {
+  const b = $('#yakuBody');
+  b.innerHTML = '';
+  const r = el('div', 'rules');
+  r.innerHTML =
+    '<h3>基本</h3><ul>' +
+    '<li>4人対戦（あなた＋CPU3人）。ジョーカーなしの52枚。全8局で、親は1局ごとに交代（全員2回ずつ）。</li>' +
+    '<li>最初に4枚ずつ配られ、自分の番に山から1枚引いて1枚捨てる。5枚でアガリ形になればアガリ。</li>' +
+    '<li>山（34枚）が無くなったら流局（点数移動なし）。</li>' +
+    '<li>全員10翻からスタート。翻はマイナスにもなる。</li></ul>' +
+    '<h3>アガリ形</h3><ul>' +
+    '<li><b>面子＋雀頭</b>：順子（A-2-3 〜 Q-K-A、マーク不問。K-A-2 の回り込みは不可）か刻子（同じ数字3枚）＋ペア。</li>' +
+    '<li><b>ストレート</b>：5枚の連番（門前のみ）。</li>' +
+    '<li>フォーカードは役にならない。フラッシュだけではアガれない。</li></ul>' +
+    '<h3>ドラ</h3><ul>' +
+    '<li>表ドラ表示牌と裏ドラ表示牌の2枚だけ（カンなし）。</li>' +
+    '<li>表示牌の<b>数字そのもの</b>と<b>次の数字</b>がドラ（マーク不問、Kの次はA）。1枚につき+1翻。</li>' +
+    '<li>裏ドラはリーチしてアガったときだけ有効。</li></ul>' +
+    '<h3>点数</h3><ul>' +
+    '<li>アガリ点＝合計翻数。<b>親は×1.5（小数点以下切り捨て）</b>。</li>' +
+    '<li>ロン：振り込んだ人だけが支払う。ツモ：他の3人で均等割り（端数は親から順に1ずつ多く払う）。</li>' +
+    '<li>ツモ・ロン・リーチ自体は0翻。0翻アガリは点数移動なし。</li></ul>' +
+    '<h3>ポン・チー・リーチ</h3><ul>' +
+    '<li><b>ポン</b>：誰の捨て札でも、同じ数字を2枚持っていれば鳴ける。</li>' +
+    '<li><b>チー</b>：上家（ひとつ前の人）の捨て札で順子を作れるときに鳴ける。</li>' +
+    '<li>鳴いたら3枚を晒して1枚捨てる。残り1枚の単騎待ち。鳴いた後はリーチ不可。ロンは鳴きより優先。</li>' +
+    '<li><b>リーチ</b>：門前で聴牌になる捨て牌を選ぶと宣言できる（0翻・点棒なし）。以後は手が固定され、引いたカードを捨てる。</li>' +
+    '<li><b>フリテン</b>：自分の待ちを自分で捨てている、またはロンを見逃した後はロンできない（ツモは可）。</li></ul>' +
+    '<h3>役一覧</h3>';
+  for (const [name, h, desc, ex] of YAKU_DOC) {
+    const it = el('div', 'yaku-item');
+    it.innerHTML = '<div class="yh"><span>' + name + '</span><span class="h">' + h + '</span></div><div class="yd">' + desc + '</div>';
+    const [cards, note] = ex.split('|');
+    const exEl = el('div', 'ex');
+    for (const c of parseCards(cards)) exEl.appendChild(cardEl(c, 'md', { dora: false }));
+    if (note) exEl.appendChild(el('span', 'yd', '　' + note));
+    it.appendChild(exEl);
+    r.appendChild(it);
+  }
+  const d = el('div', 'yaku-item');
+  d.innerHTML = '<div class="yh"><span>表ドラ / 裏ドラ</span><span class="h">1枚+1翻</span></div><div class="yd">例：表示牌が♥5なら、5と6がドラ。表示牌がKならKとA。表と裏が同じ数字なら両方数える。</div>';
+  r.appendChild(d);
+  b.appendChild(r);
+}
+
+// ---- 画面切替 ----
+function showScreen(id) {
+  document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('active', s.id === id));
+}
+function openModal(id) { $('#' + id).classList.remove('hidden'); }
+function closeModal(id) { $('#' + id).classList.add('hidden'); }
+
+function startMatch() {
+  closeModal('finalModal');
+  closeModal('resultModal');
+  game = new Game();
+  game.startRound();
+  selected = null; riichiMode = false; message = '';
+  showScreen('game');
+  loop();
+}
+
+// ---- 描画 ----
+function render() {
+  if (!game || game.pending.kind === 'idle') return;
+  const g = game;
+  const roundIdx = Math.min(g.round, ROUNDS - 1);
+  $('#roundName').textContent = ROUND_NAMES[roundIdx];
+  $('#roundSub').textContent = '第' + (roundIdx + 1) + '局 / 全' + ROUNDS + '局';
+  $('#wallLeft').textContent = '残り' + (g.wall ? g.wall.length : 0) + '枚';
+  const dc = $('#doraCard'); dc.innerHTML = '';
+  if (g.doraInd) dc.appendChild(cardEl(g.doraInd, 'sm', { dora: false }));
+  $('#doraRanks').textContent = 'ドラ: ' + rankList(doraRanksOf(g.doraInd));
+
+  const p = g.pending;
+  const turnSeat = p.kind === 'discard' ? p.seat : null;
+  const lastId = g.lastDiscard ? g.lastDiscard.card.id : null;
+
+  // 相手（上家・対面・下家の順に並べる）
+  const opps = $('#opponents'); opps.innerHTML = '';
+  for (const s of [3, 2, 1]) {
+    const o = el('div', 'opp' + (turnSeat === s ? ' turn' : ''));
+    o.dataset.seat = s;
+    const head = el('div', 'opp-head');
+    head.innerHTML = '<span class="pname">' + g.names[s] + '</span><span class="pos">' + POS[s] + '</span>';
+    o.appendChild(head);
+    const sc = el('div', 'opp-head');
+    sc.innerHTML = '<span class="score">' + g.scores[s] + '翻</span>' + (g.dealer === s ? '<span class="badge oya">親</span>' : '') + (g.riichi[s] ? '<span class="badge riichi">リーチ</span>' : '');
+    o.appendChild(sc);
+    const backs = el('div', 'backs');
+    for (let i = 0; i < g.hands[s].length; i++) backs.appendChild(backEl());
+    if (g.melds[s].length) {
+      const m = el('div', 'meld');
+      for (const c of g.melds[s][0].cards) m.appendChild(cardEl(c, 'sm'));
+      backs.appendChild(m);
+    }
+    o.appendChild(backs);
+    o.appendChild(riverEl(g.discards[s], lastId));
+    opps.appendChild(o);
+  }
+
+  // 自分
+  $('#meScore').textContent = g.scores[0] + '翻';
+  $('#meBadges').innerHTML = (g.dealer === 0 ? '<span class="badge oya">親</span>' : '') + (g.riichi[0] ? '<span class="badge riichi">リーチ</span>' : '');
+  const mr = $('#meRiver'); mr.replaceWith(riverEl(g.discards[0], lastId, 'river me-river', 'meRiver'));
+  const mm = $('#meMeld'); mm.innerHTML = '';
+  for (const m of g.melds[0]) {
+    const me = el('div', 'meld');
+    for (const c of m.cards) me.appendChild(cardEl(c, 'md'));
+    mm.appendChild(me);
+  }
+
+  // 待ち表示
+  const wb = $('#waitBadge');
+  wb.classList.add('hidden'); wb.classList.remove('furiten');
+  const myTurn = p.kind === 'discard' && p.seat === 0;
+  const handCount = g.hands[0].length + g.melds[0].length * 3;
+  if (handCount === 4) {
+    const w = g.waits(0);
+    if (w.length) {
+      const fur = g.isFuriten(0);
+      wb.textContent = '聴牌 待ち: ' + rankList(w) + (fur ? '（フリテン）' : '');
+      wb.classList.remove('hidden');
+      if (fur) wb.classList.add('furiten');
+    }
+  }
+
+  // 手札
+  const hand = $('#hand'); hand.innerHTML = '';
+  const canDiscard = myTurn ? new Set(g.discardOptions(0)) : new Set();
+  const riichiOk = myTurn ? new Set(g.riichiOptions(0)) : new Set();
+  const drawn = myTurn && g.drawn && g.hands[0].some((c) => c.id === g.drawn.id) ? g.drawn : null;
+  const cards = sortCards(g.hands[0].filter((c) => !drawn || c.id !== drawn.id));
+  const addCard = (c) => {
+    const ce = cardEl(c);
+    if (selected === c.id) ce.classList.add('sel');
+    if (myTurn && !busy) {
+      if (!canDiscard.has(c.id) || (riichiMode && !riichiOk.has(c.id))) ce.classList.add('dim');
+      else if (riichiMode) ce.classList.add('ok');
+    }
+    ce.addEventListener('click', () => onCardTap(c.id));
+    hand.appendChild(ce);
+  };
+  cards.forEach(addCard);
+  if (drawn) { hand.appendChild(el('div', 'gap')); addCard(drawn); }
+
+  renderActions();
+  $('#message').textContent = message || '　';
+}
+
+function riverEl(list, lastId, cls = 'river', id) {
+  const r = el('div', cls);
+  if (id) r.id = id;
+  for (const d of list) {
+    const c = cardEl(d.card, 'sm');
+    if (d.riichi) c.classList.add('riichi-tile');
+    if (d.called) c.classList.add('called');
+    if (d.card.id === lastId && !d.called) c.classList.add('last');
+    r.appendChild(c);
+  }
+  return r;
+}
+
+function actionBtn(label, cls, fn) {
+  const b = el('button', 'btn act ' + cls, label);
+  b.addEventListener('click', () => { if (!busy) fn(); });
+  return b;
+}
+
+function renderActions() {
+  const a = $('#actions'); a.innerHTML = '';
+  const hint = $('#hint');
+  hint.textContent = '';
+  const g = game, p = g.pending;
+  if (busy && !(p.kind === 'claims' && p.options[0] && !p.decisions[0])) return;
+  if (p.kind === 'discard' && p.seat === 0) {
+    const ev = g.tsumoEval(0);
+    if (ev) a.appendChild(actionBtn('ツモ', 'tsumo', () => { g.tsumo(0); selected = null; riichiMode = false; loop(); }));
+    if (g.riichi[0]) {
+      if (ev) a.appendChild(actionBtn('ツモ切り', 'skip', () => doDiscard(g.drawn.id)));
+      hint.textContent = ev ? 'ツモアガリできます（' + ev.han + '翻）' : '';
+      return;
+    }
+    const ro = g.riichiOptions(0);
+    if (ro.length) a.appendChild(actionBtn(riichiMode ? 'リーチ解除' : 'リーチ', 'riichi' + (riichiMode ? ' on' : ''), () => { riichiMode = !riichiMode; if (riichiMode && selected && !ro.includes(selected)) selected = null; render(); }));
+    if (ev) hint.textContent = 'ツモアガリできます（' + ev.han + '翻）。続けるならカードを捨ててください';
+    else if (riichiMode) hint.textContent = '光っているカードを捨てるとリーチ';
+    else if (selected) {
+      const rest = g.hands[0].filter((c) => c.id !== selected);
+      const w = waitsOf(rest);
+      hint.textContent = 'もう一度タップで捨てる' + (w.length ? '（聴牌 待ち: ' + rankList(w) + '）' : '');
+    } else hint.textContent = 'カードをタップで選択、もう一度タップで捨てる';
+    return;
+  }
+  if (p.kind === 'claims' && p.options[0] && !p.decisions[0]) {
+    const o = p.options[0];
+    if (o.ron) a.appendChild(actionBtn('ロン', 'ron', () => humanClaim({ type: 'ron' })));
+    for (const ids of o.pon || []) a.appendChild(actionBtn('ポン', 'pon', () => humanClaim({ type: 'pon', cards: ids })));
+    for (const ids of o.chi || []) {
+      const rs = [...ids.map((id) => g.hands[0].find((c) => c.id === id).rank), p.card.rank].sort((x, y) => x - y);
+      a.appendChild(actionBtn('チー ' + rankList(rs).replace(/・/g, '-'), 'chi', () => humanClaim({ type: 'chi', cards: ids })));
+    }
+    a.appendChild(actionBtn('スキップ', 'skip', () => humanClaim({ type: 'pass' })));
+    hint.textContent = g.names[p.from] + ' の ' + cardLabel(p.card) + (o.ron ? '：ロンできます（' + o.ron.han + '翻）' : '：鳴けます');
+  }
+}
+
+function waitsOf(rest) { return waitRanks(rest, game.melds[0]); }
+
+function onCardTap(id) {
+  const g = game;
+  if (busy || !g || g.pending.kind !== 'discard' || g.pending.seat !== 0) return;
+  if (!g.discardOptions(0).includes(id)) return;
+  if (riichiMode && !g.riichiOptions(0).includes(id)) return;
+  if (selected === id) { doDiscard(id); return; }
+  selected = id;
+  render();
+}
+
+function doDiscard(id) {
+  const r = riichiMode;
+  game.discard(0, id, { riichi: r });
+  if (r) message = 'あなた：リーチ！';
+  selected = null; riichiMode = false;
+  loop();
+}
+
+function humanClaim(d) {
+  game.claim(0, d);
+  if (d.type === 'pon' || d.type === 'chi') message = 'あなた：' + (d.type === 'pon' ? 'ポン' : 'チー') + '！ 1枚捨ててください';
+  loop();
+}
+
+function describe(seat, act) {
+  const n = game.names[seat];
+  const last = game.discards[seat].at(-1);
+  if (act.type === 'discard' && last) return n + '：' + cardLabel(last.card) + ' を捨てた' + (act.riichi ? '（リーチ！）' : '');
+  return '';
+}
+
+// ---- 進行ループ ----
+async function loop() {
+  if (busy) return;
+  busy = true;
+  try {
+    while (true) {
+      render();
+      const g = game, p = g.pending;
+      if (p.kind === 'discard') {
+        if (p.seat === 0) {
+          if (g.riichi[0] && !g.tsumoEval(0)) {
+            message = 'リーチ中：ツモ切り';
+            render();
+            await sleep(speed);
+            g.discard(0, g.drawn.id);
+            continue;
+          }
+          if (!message.startsWith('あなた')) message = 'あなたの番です';
+          break;
+        }
+        await sleep(speed);
+        if (g !== game) return;
+        const act = cpuTurn(g, p.seat);
+        message = describe(p.seat, act);
+        continue;
+      }
+      if (p.kind === 'claims') {
+        const before = g.melds.map((m) => m.length);
+        cpuClaims(g, 0);
+        if (g.pending === p) break; // あなたの判断待ち
+        const caller = [1, 2, 3].find((s) => g.melds[s].length > before[s]);
+        if (caller !== undefined) message = g.names[caller] + '：' + (g.melds[caller][0].type === 'set' ? 'ポン！' : 'チー！');
+        continue;
+      }
+      if (p.kind === 'roundEnd') { render(); await sleep(Math.min(speed, 500)); showResult(); break; }
+      if (p.kind === 'matchEnd') { showFinal(); break; }
+      break;
+    }
+  } finally {
+    busy = false;
+    render();
+  }
+}
+
+// ---- 結果 ----
+function showResult() {
+  const g = game, res = g.result;
+  const b = $('#resultBody'); b.innerHTML = '';
+  const roundLabel = ROUND_NAMES[res.round];
+  if (res.type === 'draw') {
+    b.appendChild(el('div', 'res-title', '流局'));
+    b.appendChild(el('div', 'res-sub', roundLabel + '：山がなくなりました（点数移動なし）'));
+  } else {
+    const ev = res.eval;
+    const who = g.names[res.winner];
+    b.appendChild(el('div', 'res-title', who + '　' + (res.type === 'tsumo' ? 'ツモ' : 'ロン')));
+    b.appendChild(el('div', 'res-sub', roundLabel + (res.type === 'ron' ? '：' + g.names[res.from] + ' から' : '') + (res.winner === res.dealer ? '（親）' : '')));
+    const cards = el('div', 'res-cards');
+    const handCards = sortCards(g.hands[res.winner].filter((c) => c.id !== res.card.id));
+    for (const c of handCards) cards.appendChild(cardEl(c, 'md'));
+    const win = cardEl(res.card, 'md'); win.classList.add('last'); cards.appendChild(win);
+    if (g.melds[res.winner].length) {
+      cards.appendChild(el('div', 'meldsep'));
+      for (const c of g.melds[res.winner][0].cards) cards.appendChild(cardEl(c, 'md'));
+    }
+    b.appendChild(cards);
+    const y = el('div', 'res-yaku');
+    for (const yk of ev.yaku) y.appendChild(el('div', '', '<span>' + yk.name + '</span><span>' + yk.han + '翻</span>'));
+    const indRow = (label, ind, n) => {
+      const d = el('div', '');
+      const left = el('span', '', label + ' ');
+      left.appendChild(cardEl(ind, 'sm', { dora: false }));
+      d.appendChild(left);
+      d.appendChild(el('span', '', n + '翻'));
+      return d;
+    };
+    y.appendChild(indRow('ドラ', g.doraInd, ev.dora));
+    if (res.uraRevealed) y.appendChild(indRow('裏ドラ', g.uraInd, ev.ura));
+    y.appendChild(el('div', 'total', '<span>合計</span><span>' + ev.han + '翻</span>'));
+    if (ev.dealer) y.appendChild(el('div', '', '<span>親 ×1.5（切り捨て）</span><span>' + ev.winScore + '点</span>'));
+    b.appendChild(y);
+    if (ev.winScore === 0) b.appendChild(el('div', 'zero-banner', '0翻アガリ（±0）'));
+  }
+  const t = el('table', 'scores');
+  for (let s = 0; s < 4; s++) {
+    const d = res.deltas[s];
+    const tr = el('tr');
+    tr.innerHTML = '<td>' + g.names[s] + (s === res.dealer ? ' <span class="badge oya">親</span>' : '') + '</td><td class="num">' + res.before[s] + '</td><td class="num ' + (d > 0 ? 'plus' : d < 0 ? 'minus' : '') + '">' + (d > 0 ? '+' + d : d === 0 ? '±0' : d) + '</td><td class="num">→ ' + res.after[s] + '翻</td>';
+    t.appendChild(tr);
+  }
+  b.appendChild(t);
+  $('#btnNext').textContent = res.round >= ROUNDS - 1 ? '最終結果へ' : '次の局へ';
+  openModal('resultModal');
+}
+
+function showFinal() {
+  const b = $('#finalBody'); b.innerHTML = '';
+  b.appendChild(el('div', 'res-title', '最終結果'));
+  const t = el('table', 'scores');
+  for (const s of game.standings()) {
+    const tr = el('tr');
+    tr.innerHTML = '<td class="' + (s.rank === 1 ? 'rank1' : '') + '">' + s.rank + '位</td><td class="' + (s.rank === 1 ? 'rank1' : '') + '">' + s.name + '</td><td class="num">' + s.score + '翻</td>';
+    t.appendChild(tr);
+  }
+  b.appendChild(t);
+  const me = game.standings().find((s) => s.seat === 0);
+  b.appendChild(el('div', 'res-sub', me.rank === 1 ? 'おめでとうございます！ 1位です！' : 'あなたは ' + me.rank + '位でした'));
+  openModal('finalModal');
+}
+
+// ---- イベント ----
+function init() {
+  const tc = $('#titleCards');
+  for (const c of parseCards('S10 HJ DQ CK SA')) tc.appendChild(cardEl(c, '', { dora: false }));
+  buildRules();
+  $('#btnStart').addEventListener('click', startMatch);
+  $('#btnRules').addEventListener('click', () => openModal('yakuModal'));
+  $('#btnYaku').addEventListener('click', () => openModal('yakuModal'));
+  document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => closeModal(b.dataset.close)));
+  $('#btnNext').addEventListener('click', () => {
+    closeModal('resultModal');
+    message = '';
+    game.nextRound();
+    loop();
+  });
+  $('#btnAgain').addEventListener('click', startMatch);
+  $('#btnTitle').addEventListener('click', () => { closeModal('finalModal'); game = null; showScreen('title'); });
+}
+init();

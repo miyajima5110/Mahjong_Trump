@@ -1,0 +1,158 @@
+// Mahjong_Trump — CPU AI
+import { evaluateWin, waitRanks, makeCard, SUITS, countDora, isRunRanks } from './engine.js';
+
+/** seat から見えていない各数字の残り枚数と、見えているカードid */
+export function unseen(game, seat) {
+  const seenIds = new Set();
+  const add = (c) => seenIds.add(c.id);
+  game.hands[seat].forEach(add);
+  game.discards.forEach((ds) => ds.forEach((d) => add(d.card)));
+  game.melds.forEach((ms) => ms.forEach((m) => m.cards.forEach(add)));
+  add(game.doraInd);
+  const cnt = new Array(14).fill(0);
+  for (let r = 1; r <= 13; r++) for (const s of SUITS) if (!seenIds.has(s + r)) cnt[r]++;
+  return { cnt, seenIds, total: cnt.reduce((a, b) => a + b, 0) };
+}
+
+function repCard(r, seenIds, preferSuit) {
+  if (preferSuit && !seenIds.has(preferSuit + r)) return makeCard(preferSuit, r);
+  for (const s of SUITS) if (!seenIds.has(s + r)) return makeCard(s, r);
+  return makeCard('S', r);
+}
+
+/** 聴牌形（4枚相当）の価値: Σ 残り枚数 × (1 + 期待翻) */
+export function tenpaiValue(game, seat, hand, melds, un, assumeRiichi = false) {
+  const waits = waitRanks(hand, melds);
+  if (!waits.length) return { tenpai: false, outs: 0, value: 0, waits, avgHan: 0 };
+  const ctx = { ...game.ctxFor(seat), riichi: assumeRiichi || game.riichi[seat] };
+  const suit0 = hand[0]?.suit;
+  let outs = 0, value = 0, hanSum = 0;
+  for (const r of waits) {
+    const c = un.cnt[r];
+    if (!c) continue;
+    const ev = evaluateWin([...hand, repCard(r, un.seenIds, suit0)], melds, { ...ctx, uraInd: null });
+    const han = ev ? ev.han : 0;
+    outs += c; value += c * (1 + han); hanSum += c * han;
+  }
+  return { tenpai: true, outs, value, waits, avgHan: outs ? hanSum / outs : 0 };
+}
+
+/** 門前4枚の価値（聴牌なら即値、そうでなければ1手先読み） */
+function handValue(game, seat, hand4, un) {
+  const t = tenpaiValue(game, seat, hand4, [], un);
+  if (t.tenpai) return 4 + t.value;
+  let exp = 0;
+  for (let r = 1; r <= 13; r++) {
+    const c = un.cnt[r];
+    if (!c) continue;
+    const h5 = [...hand4, repCard(r, un.seenIds)];
+    let best = 0;
+    for (let i = 0; i < 5; i++) {
+      const v = tenpaiValue(game, seat, h5.filter((_, k) => k !== i), [], un).value;
+      if (v > best) best = v;
+    }
+    exp += c * best;
+  }
+  const dora = countDora(hand4, game.doraInd);
+  return (exp / Math.max(1, un.total)) * 0.6 + dora * 0.15;
+}
+
+function danger(game, seat, card) {
+  let d = 0;
+  for (let s = 0; s < 4; s++) {
+    if (s === seat || !game.riichi[s]) continue;
+    const safe = game.discards[s].some((x) => x.card.rank === card.rank);
+    if (!safe) d += 1;
+  }
+  return d;
+}
+
+/** 捨て札を選ぶ: {cardId, riichi} */
+export function chooseDiscard(game, seat) {
+  const opts = game.discardOptions(seat);
+  if (opts.length === 1) return { cardId: opts[0], riichi: false };
+  const hand = game.hands[seat];
+  const melds = game.melds[seat];
+  const un = unseen(game, seat);
+  const riichiOpts = new Set(game.riichiOptions(seat));
+  const someoneRiichi = game.riichi.some((r, s) => r && s !== seat);
+  let best = null;
+  for (const id of opts) {
+    const card = hand.find((c) => c.id === id);
+    const rest = hand.filter((c) => c.id !== id);
+    let v;
+    if (melds.length) v = 4 + tenpaiValue(game, seat, rest, melds, un).value;
+    else v = handValue(game, seat, rest, un);
+    const dg = danger(game, seat, card);
+    if (dg) v -= dg * (v > 8 ? 3 : 10);
+    v += game.rng() * 0.01;
+    if (!best || v > best.v) best = { id, v };
+  }
+  let riichi = false;
+  if (riichiOpts.has(best.id)) {
+    const rest = hand.filter((c) => c.id !== best.id);
+    const t = tenpaiValue(game, seat, rest, [], un);
+    riichi = t.outs >= 1 && game.wall.length >= 2;
+  }
+  return { cardId: best.id, riichi };
+}
+
+/** 0翻アガリは序盤なら見送ることがある */
+export function wantWin(game, seat, ev) {
+  if (!ev) return false;
+  if (ev.han > 0) return true;
+  if (game.riichi[seat]) return true;
+  if (game.riichi.some((r, s) => r && s !== seat)) return true;
+  return game.wall.length <= 12;
+}
+
+export function decideTsumo(game, seat) { return wantWin(game, seat, game.tsumoEval(seat)); }
+
+/** 鳴き・ロンの判断 */
+export function decideClaim(game, seat, opt) {
+  if (opt.ron && wantWin(game, seat, opt.ron)) return { type: 'ron' };
+  if (!opt.pon && !opt.chi) return { type: 'pass' };
+  const un = unseen(game, seat);
+  const hand = game.hands[seat];
+  const card = game.pending.card;
+  // 今の門前手の価値
+  const cur = tenpaiValue(game, seat, hand, [], un);
+  const curV = cur.tenpai ? 4 + cur.value : handValue(game, seat, hand, un);
+  let best = null;
+  const tryCall = (type, ids) => {
+    const rest = hand.filter((c) => !ids.includes(c.id));
+    const meldCards = [...hand.filter((c) => ids.includes(c.id)), card];
+    const melds = [{ type, cards: meldCards }];
+    for (const keep of rest) {
+      const t = tenpaiValue(game, seat, [keep], melds, un);
+      if (!t.outs) continue;
+      if (t.avgHan < 1) continue;
+      const v = 4 + t.value;
+      if (!best || v > best.v) best = { v, type, ids };
+    }
+  };
+  for (const ids of opt.pon || []) tryCall('set', ids);
+  for (const ids of opt.chi || []) tryCall('run', ids);
+  if (best && best.v > curV * 1.1 && !(cur.tenpai && cur.outs >= 4 && cur.avgHan >= best.v / 8)) {
+    return { type: best.type === 'set' ? 'pon' : 'chi', cards: best.ids };
+  }
+  return { type: 'pass' };
+}
+
+/** 1手分CPUを動かす（discardフェーズ） */
+export function cpuTurn(game, seat) {
+  if (game.tsumoEval(seat) && decideTsumo(game, seat)) { game.tsumo(seat); return { type: 'tsumo' }; }
+  const d = chooseDiscard(game, seat);
+  game.discard(seat, d.cardId, { riichi: d.riichi });
+  return { type: 'discard', ...d };
+}
+
+/** claimsフェーズでCPU全員の判断を入れる（humanSeatは除く） */
+export function cpuClaims(game, humanSeat = -1) {
+  const p = game.pending;
+  for (const s of Object.keys(p.options).map(Number)) {
+    if (s === humanSeat || p.decisions[s]) continue;
+    if (game.pending !== p) return;
+    game.claim(s, decideClaim(game, s, p.options[s]));
+  }
+}
